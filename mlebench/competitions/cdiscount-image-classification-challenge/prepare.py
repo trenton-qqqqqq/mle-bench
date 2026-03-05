@@ -134,6 +134,7 @@ def prepare(raw: Path, public: Path, private: Path):
     assert is_valid_bson_file(public / "test.bson"), f"Couldn't parse `test.bson` as a bson file!"
 
     # Copy over other files
+    print(f"Copying {raw / 'category_names.csv'} to {public / 'category_names.csv'}")
     shutil.copy(raw / "category_names.csv", public / "category_names.csv")
 
     actual_new_train = read_ids_and_category_ids(public / "train.bson")

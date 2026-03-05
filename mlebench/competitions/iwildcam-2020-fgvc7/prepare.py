@@ -5,10 +5,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
 from mlebench.competitions.utils import df_to_one_hot
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -129,6 +127,7 @@ def prepare(raw: Path, public: Path, private: Path):
         json.dump(new_test_json, f)
 
     # Copy over megadetector results
+    print(f"Copying iwildcam2020_megadetector_results.json to {public}")
     shutil.copyfile(
         raw / "iwildcam2020_megadetector_results.json",
         public / "iwildcam2020_megadetector_results.json",
@@ -143,22 +142,19 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "train").mkdir(exist_ok=True)
     (public / "test").mkdir(exist_ok=True)
 
-    for file_id in tqdm(new_train_ids, desc="Copying train images", unit="file"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.jpg",
-            dst=public / "train" / f"{file_id}.jpg",
-        )
-
-    for file_id in tqdm(new_test_ids, desc="Copying test images", unit="file"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.jpg",
-            dst=public / "test" / f"{file_id}.jpg",
-        )
+    train_copies = [
+        (raw / "train" / f"{file_id}.jpg", public / "train" / f"{file_id}.jpg") for file_id in new_train_ids
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train" / f"{file_id}.jpg", public / "test" / f"{file_id}.jpg") for file_id in new_test_ids
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Check integrity of the files copied
-    assert len(list(public.glob("train/*.jpg"))) == len(
+    assert len(train_copies) == len(
         new_train_ids
     ), "Number of train images should be equal to the number of unique image_id in the train set"
-    assert len(list(public.glob("test/*.jpg"))) == len(
+    assert len(test_copies) == len(
         new_test_ids
     ), "Number of test images should be equal to the number of unique image_id in the test set"

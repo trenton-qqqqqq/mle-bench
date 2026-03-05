@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from mlebench.utils import extract, read_csv
+from mlebench.utils import extract, parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -43,29 +43,23 @@ def prepare(raw: Path, public: Path, private: Path):
     new_test_without_labels.to_csv(public / "test.csv", index=False)
 
     train_paths = sorted(glob.glob(str(raw / "train/train/**/*.xyz")))
-    for src in train_paths:
-        id = int(Path(src).parts[-2])
-        if id not in old_train_id_to_new.keys():  # Filter for train ids
-            continue
-
-        new_id = old_train_id_to_new[id]
-        (public / "train" / str(new_id)).mkdir(parents=True, exist_ok=True)
-        shutil.copy(src=src, dst=public / "train" / str(new_id) / "geometry.xyz")
-    assert len(list(public.glob("train/**/*.xyz"))) == len(
+    train_copies = [
+        (Path(src), public / "train" / str(old_train_id_to_new[int(Path(src).parts[-2])]) / "geometry.xyz")
+        for src in train_paths if int(Path(src).parts[-2]) in old_train_id_to_new
+    ]
+    parallel_copy(train_copies, desc="Copying train geometry files")
+    assert len(train_copies) == len(
         new_train
-    ), f"Expected {len(new_train)} train geometry files, found {len(list(public.glob('train/**/*.xyz')))}"
+    ), f"Expected {len(new_train)} train geometry files, found {len(train_copies)}"
 
-    for src in train_paths:
-        id = int(Path(src).parts[-2])
-        if id not in old_test_id_to_new.keys():  # Filter for test ids
-            continue
-
-        new_id = old_test_id_to_new[id]
-        (public / "test" / str(new_id)).mkdir(parents=True, exist_ok=True)
-        shutil.copy(src=src, dst=public / "test" / str(new_id) / "geometry.xyz")
-    assert len(list(public.glob("test/**/*.xyz"))) == len(
+    test_copies = [
+        (Path(src), public / "test" / str(old_test_id_to_new[int(Path(src).parts[-2])]) / "geometry.xyz")
+        for src in train_paths if int(Path(src).parts[-2]) in old_test_id_to_new
+    ]
+    parallel_copy(test_copies, desc="Copying test geometry files")
+    assert len(test_copies) == len(
         new_test
-    ), f"Expected {len(new_test)} test geometry files, found {len(list(public.glob('test/**/*.xyz')))}"
+    ), f"Expected {len(new_test)} test geometry files, found {len(test_copies)}"
 
     # Create mock submission
     sample_submission = pd.DataFrame(

@@ -2,9 +2,7 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
-
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path) -> None:
@@ -51,21 +49,19 @@ def prepare(raw: Path, public: Path, private: Path) -> None:
     public.mkdir(exist_ok=True, parents=True)
     (public / "images").mkdir(exist_ok=True)
 
-    for old_image_id in tqdm(old_train["image_id"], desc="Copying over train & test images"):
+    for old_image_id in old_train["image_id"]:
         assert old_image_id.startswith(
             "Train_"
         ), f"Expected train image id `{old_image_id}` to start with `Train_`."
-
-        new_image_id = to_new_image_id.get(old_image_id, old_image_id)
-
         assert (
             raw / "images" / f"{old_image_id}.jpg"
         ).exists(), f"Image `{old_image_id}.jpg` does not exist in `{raw / 'images'}`."
 
-        shutil.copyfile(
-            src=raw / "images" / f"{old_image_id}.jpg",
-            dst=public / "images" / f"{new_image_id}.jpg",
-        )
+    parallel_copy(
+        [(raw / "images" / f"{old_id}.jpg", public / "images" / f"{to_new_image_id.get(old_id, old_id)}.jpg")
+         for old_id in old_train["image_id"]],
+        desc="Copying over train & test images",
+    )
 
     answers.to_csv(private / "test.csv", index=False)
 

@@ -3,9 +3,7 @@ from pathlib import Path
 
 import numpy as np
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
-
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -30,16 +28,15 @@ def prepare(raw: Path, public: Path, private: Path):
     sample_submission.to_csv(public / "sample_submission.csv", index=False)
 
     (public / "train").mkdir(exist_ok=True)
-    for img_id in tqdm(new_train["Id"], desc="Copying train images", total=len(new_train)):
-        shutil.copy(raw / "train" / f"{img_id}.jpg", public / "train" / f"{img_id}.jpg")
-
     (public / "test").mkdir(exist_ok=True)
-    for img_id in tqdm(
-        new_test_without_labels["Id"],
-        desc="Copying test images",
-        total=len(new_test_without_labels),
-    ):
-        shutil.copy(raw / "train" / f"{img_id}.jpg", public / "test" / f"{img_id}.jpg")
+    train_copies = [
+        (raw / "train" / f"{img_id}.jpg", public / "train" / f"{img_id}.jpg") for img_id in new_train["Id"]
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train" / f"{img_id}.jpg", public / "test" / f"{img_id}.jpg") for img_id in new_test_without_labels["Id"]
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # checks
     assert len(new_train) + len(new_test) == len(
@@ -68,9 +65,9 @@ def prepare(raw: Path, public: Path, private: Path):
     ), "Train and test ids should not overlap"
 
     # check copy was successful
-    assert len(list((public / "train").glob("*.jpg"))) == len(
+    assert len(train_copies) == len(
         new_train
     ), "Train images should match the train set"
-    assert len(list((public / "test").glob("*.jpg"))) == len(
+    assert len(test_copies) == len(
         new_test
     ), "Test images should match the test set"

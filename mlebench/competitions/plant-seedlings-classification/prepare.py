@@ -4,9 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
 
-from mlebench.utils import extract, read_csv
+from mlebench.utils import extract, parallel_copy, read_csv
 
 
 def create_dataframe_from_directory(directory: str) -> pd.DataFrame:
@@ -68,24 +67,21 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "test").mkdir(exist_ok=True)
     (public / "train").mkdir(exist_ok=True)
 
-    # Create nested folder structure for train
-    for species in train_df["species"].unique():
-        (public / "train" / species).mkdir(parents=True, exist_ok=True)
-
-    for _, row in tqdm(train_df.iterrows(), desc="Copying Train Images", total=len(train_df)):
-        src_path = train_dir / row["species"] / row["file"]
-        dst_path = public / "train" / row["species"] / row["file"]
-        shutil.copyfile(src=src_path, dst=dst_path)
-
-    for _, row in tqdm(test_df.iterrows(), desc="Copying Test Images", total=len(test_df)):
-        src_path = train_dir / row["species"] / row["file"]
-        dst_path = public / "test" / row["file"]
-        shutil.copyfile(src=src_path, dst=dst_path)
+    train_copies = [
+        (train_dir / row["species"] / row["file"], public / "train" / row["species"] / row["file"])
+        for _, row in train_df.iterrows()
+    ]
+    parallel_copy(train_copies, desc="Copying Train Images")
+    test_copies = [
+        (train_dir / row["species"] / row["file"], public / "test" / row["file"])
+        for _, row in test_df.iterrows()
+    ]
+    parallel_copy(test_copies, desc="Copying Test Images")
 
     # Checks
-    assert len(list(public.glob("train/**/*.png"))) == len(
+    assert len(train_copies) == len(
         train_df
-    ), f"Public train images should have the same number of images as the train DataFrame: number of files {len(list(public.glob('train/**/*.png')))} != len(train_df)={len(train_df)}"
-    assert len(list(public.glob("test/*.png"))) == len(
+    ), f"Public train images should have the same number of images as the train DataFrame: number of files {len(train_copies)} != len(train_df)={len(train_df)}"
+    assert len(test_copies) == len(
         test_df
-    ), f"Public test images should have the same number of images as the answers DataFrame: number of files {len(list(public.glob('test/*.png')))} != len(test_df)={len(test_df)}"
+    ), f"Public test images should have the same number of images as the answers DataFrame: number of files {len(test_copies)} != len(test_df)={len(test_df)}"

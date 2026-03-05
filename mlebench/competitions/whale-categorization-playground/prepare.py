@@ -3,9 +3,7 @@ from pathlib import Path
 
 import numpy as np
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -79,17 +77,14 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "test").mkdir(exist_ok=True)
     (public / "train").mkdir(exist_ok=True)
 
-    for file_id in tqdm(new_train["Image"], desc="Copying train images"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}",
-            dst=public / "train" / f"{file_id}",
-        )
-
-    for file_id in tqdm(answers["Image"], desc="Copying test images"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}",
-            dst=public / "test" / f"{file_id}",
-        )
+    parallel_copy(
+        [(raw / "train" / f"{file_id}", public / "train" / f"{file_id}") for file_id in new_train["Image"]],
+        desc="Copying train images",
+    )
+    parallel_copy(
+        [(raw / "train" / f"{file_id}", public / "test" / f"{file_id}") for file_id in answers["Image"]],
+        desc="Copying test images",
+    )
 
     # File checks
     train_files = list(public.glob("train/*.jpg"))

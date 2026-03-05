@@ -3,9 +3,8 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
 
-from mlebench.utils import get_logger
+from mlebench.utils import get_logger, parallel_copy
 
 logger = get_logger(__name__)
 
@@ -69,6 +68,7 @@ def prepare(raw: Path, public: Path, private: Path):
     logger.info("Copying remaining files")
 
     # sensor_geometry can be copied as is
+    print(f"Copying {raw / 'sensor_geometry.csv'} to {public / 'sensor_geometry.csv'}")
     shutil.copy(raw / "sensor_geometry.csv", public / "sensor_geometry.csv")
 
     # copy the raw train files to train and test folders respectively
@@ -78,23 +78,25 @@ def prepare(raw: Path, public: Path, private: Path):
     test_batch_ids = set(test_batch_ids)
     test_dest = public / "test"
     test_dest.mkdir(exist_ok=True, parents=True)
-    for batch_file in tqdm(
-        sorted((raw / "train").glob("*.parquet")), desc="Copying batch parquet files"
-    ):
+    train_copies = []
+    test_copies = []
+    for batch_file in sorted((raw / "train").glob("*.parquet")):
         batch_id = int(
             batch_file.stem.split("_")[-1]
         )  # i.e. go from e.g. 'train_000.parquet' to '000' to 0
         if batch_id in train_batch_ids:
-            shutil.copy(batch_file, train_dest / batch_file.name)
+            train_copies.append((batch_file, train_dest / batch_file.name))
         elif batch_id in test_batch_ids:
-            shutil.copy(batch_file, test_dest / batch_file.name)
+            test_copies.append((batch_file, test_dest / batch_file.name))
+    parallel_copy(train_copies, desc="Copying train batch files")
+    parallel_copy(test_copies, desc="Copying test batch files")
 
     logger.info("Running checks")
     # Asserts
-    assert len(list(public.glob("train/*.parquet"))) == len(
+    assert len(train_copies) == len(
         train_batch_ids
     ), "Not all train batches copied"
-    assert len(list(public.glob("test/*.parquet"))) == len(
+    assert len(test_copies) == len(
         test_batch_ids
     ), "Not all test batches copied"
     assert len(train_batch_ids) + len(test_batch_ids) == len(

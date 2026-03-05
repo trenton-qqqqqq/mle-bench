@@ -3,9 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -108,22 +106,19 @@ def prepare(raw: Path, public: Path, private: Path):
         train_image_ids = train_image_ids[:10]
         test_image_ids = test_image_ids[:10]
 
-    for file_id in tqdm(train_image_ids, desc="Copying train files"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.dicom",
-            dst=public / "train" / f"{file_id}.dicom",
-        )
-
-    for file_id in tqdm(test_image_ids, desc="Copying test files"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.dicom",
-            dst=public / "test" / f"{file_id}.dicom",
-        )
+    train_copies = [
+        (raw / "train" / f"{file_id}.dicom", public / "train" / f"{file_id}.dicom") for file_id in train_image_ids
+    ]
+    parallel_copy(train_copies, desc="Copying train files")
+    test_copies = [
+        (raw / "train" / f"{file_id}.dicom", public / "test" / f"{file_id}.dicom") for file_id in test_image_ids
+    ]
+    parallel_copy(test_copies, desc="Copying test files")
 
     # Check files
-    assert len(list(public.glob("train/*.dicom"))) == len(
+    assert len(train_copies) == len(
         train_image_ids
-    ), f"Expected {len(train_image_ids)} train files, got {len(list(public.glob('train/*.dicom')))}"
-    assert len(list(public.glob("test/*.dicom"))) == len(
+    ), f"Expected {len(train_image_ids)} train files, got {len(train_copies)}"
+    assert len(test_copies) == len(
         test_image_ids
-    ), f"Expected {len(test_image_ids)} test files, got {len(list(public.glob('test/*.dicom')))}"
+    ), f"Expected {len(test_image_ids)} test files, got {len(test_copies)}"

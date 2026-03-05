@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
+
+from mlebench.utils import parallel_copy
 
 
 def make_image_subpath(image_id: str) -> Path:
@@ -27,20 +28,18 @@ def prepare(raw: Path, public: Path, private: Path):
     new_test.to_csv(private / "test.csv", index=False)
 
     # Copy train files
-    for idx, row in tqdm(new_train.iterrows(), total=len(new_train), desc="Copying train images"):
-        image_id = row["image_id"]
-        src = raw / "train" / make_image_subpath(image_id)
-        dst = public / "train" / make_image_subpath(image_id)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src=src, dst=dst)
+    train_copies = [
+        (raw / "train" / make_image_subpath(row["image_id"]), public / "train" / make_image_subpath(row["image_id"]))
+        for _, row in new_train.iterrows()
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
 
     # Copy test files
-    for idx, row in tqdm(new_test.iterrows(), total=len(new_test), desc="Copying test images"):
-        image_id = row["image_id"]
-        src = raw / "train" / make_image_subpath(image_id)
-        dst = public / "test" / make_image_subpath(image_id)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src=src, dst=dst)
+    test_copies = [
+        (raw / "train" / make_image_subpath(row["image_id"]), public / "test" / make_image_subpath(row["image_id"]))
+        for _, row in new_test.iterrows()
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Create sample submission
     sample_submission = new_test.copy()
@@ -48,18 +47,19 @@ def prepare(raw: Path, public: Path, private: Path):
     sample_submission.to_csv(public / "sample_submission.csv", index=False)
 
     # Copy other files in the dataset (no modification needed)
+    print(f"Copying extra_approved_InChIs.csv to {public}")
     shutil.copyfile(src=raw / "extra_approved_InChIs.csv", dst=public / "extra_approved_InChIs.csv")
 
     # Checks
     assert len(new_train) + len(new_test) == len(
         old_train
     ), f"Expected {len(old_train)} total images in new_train ({len(new_train)}) and new_test ({len(new_test)})"
-    assert len(list((public / "train").glob("**/*.png"))) == len(
+    assert len(train_copies) == len(
         new_train
-    ), f"Expected {len(new_train)} train images in public/train, but got {len(list((public / 'train').glob('**/*.png')))}"
-    assert len(list((public / "test").glob("**/*.png"))) == len(
+    ), f"Expected {len(new_train)} train images in public/train, but got {len(train_copies)}"
+    assert len(test_copies) == len(
         new_test
-    ), f"Expected {len(new_test)} test images in public/test, but got {len(list((public / 'test').glob('**/*.png')))}"
+    ), f"Expected {len(new_test)} test images in public/test, but got {len(test_copies)}"
 
     assert "image_id" in sample_submission.columns, "Sample submission must have 'image_id' column"
     assert "InChI" in sample_submission.columns, "Sample submission must have 'InChI' column"

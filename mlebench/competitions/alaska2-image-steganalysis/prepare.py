@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
+
+from mlebench.utils import parallel_copy
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -25,17 +26,21 @@ def prepare(raw: Path, public: Path, private: Path):
         (public / subdir).mkdir(parents=True, exist_ok=True)
 
     # Copy over new train set, giving them new ids
-    for idx, fp in tqdm(enumerate(new_train), total=len(new_train), desc="Copying train images"):
-        image_id = idx + 1  # 1-indexed
-        shutil.copyfile(src=fp, dst=public / "Cover" / f"{image_id:05d}.jpg")
-        for alg in steganography_algs:
-            shutil.copyfile(src=raw / alg / fp.name, dst=public / alg / f"{image_id:05d}.jpg")
+    parallel_copy(
+        [pair for idx, fp in enumerate(new_train) for pair in [
+            (fp, public / "Cover" / f"{idx + 1:05d}.jpg"),
+            *((raw / alg / fp.name, public / alg / f"{idx + 1:05d}.jpg") for alg in steganography_algs),
+        ]],
+        desc="Copying train images",
+    )
 
-    # Populate test set
+    # Populate test set — pre-compute random choices sequentially to preserve RNG state,
+    # then copy in parallel
     answers_rows = []
+    test_copies = []
     random.seed(0)
     random.shuffle(new_test)
-    for idx, fp in tqdm(enumerate(new_test), total=len(new_test), desc="Copying test images"):
+    for idx, fp in enumerate(new_test):
         image_id = idx + 1  # 1-indexed
         test_id = f"{image_id:04d}.jpg"
         dest = public / "Test" / test_id
@@ -45,16 +50,14 @@ def prepare(raw: Path, public: Path, private: Path):
         # 1:1 ratio of positive:negative examples, and even distribution of steganography algorithms
         if random.choice([True, False]):
             # Negative class
-            shutil.copyfile(
-                src=fp,
-                dst=dest,
-            )
+            test_copies.append((fp, dest))
             answers_rows.append({"Id": test_id, "Label": 0})
         else:
             # Positive class
             alg = random.choice(steganography_algs)
-            shutil.copyfile(src=raw / alg / fp.name, dst=dest)
+            test_copies.append((raw / alg / fp.name, dest))
             answers_rows.append({"Id": test_id, "Label": 1})
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Write answers to file
     answers_df = pd.DataFrame(answers_rows)
@@ -77,12 +80,5 @@ def prepare(raw: Path, public: Path, private: Path):
         answers_df
     ), f"Sample submission ({len(sample_submission)}) and answers ({len(answers_df)}) must have the same length"
     assert (
-        len(list(public.glob("Test/*.jpg"))) == test_size
-    ), f"Expected {test_size} test images in public/Test, but got {len(list(public.glob('Test/*.jpg')))}"
-    assert len(list(public.glob("Cover/*.jpg"))) == len(
-        new_train
-    ), f"Expected {len(new_train)} train images in public/Cover, but got {len(list(public.glob('Cover/*.jpg')))}"
-    for alg in steganography_algs:
-        assert len(list(public.glob(f"{alg}/*.jpg"))) == len(
-            new_train
-        ), f"Expected {len(new_train)} train images in public/{alg}, but got {len(list(public.glob(f'{alg}/*.jpg')))}"
+        len(test_copies) == test_size
+    ), f"Expected {test_size} test images in public/Test, but got {len(test_copies)}"

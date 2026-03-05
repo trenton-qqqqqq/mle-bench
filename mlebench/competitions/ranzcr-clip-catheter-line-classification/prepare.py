@@ -3,7 +3,7 @@ from pathlib import Path
 
 from sklearn.model_selection import train_test_split
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 from .classes import CLASSES
 
@@ -23,24 +23,21 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "train").mkdir(exist_ok=True)
     (public / "test").mkdir(exist_ok=True)
 
-    for file_id in new_train["StudyInstanceUID"]:
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.jpg",
-            dst=public / "train" / f"{file_id}.jpg",
-        )
+    train_copies = [
+        (raw / "train" / f"{file_id}.jpg", public / "train" / f"{file_id}.jpg") for file_id in new_train["StudyInstanceUID"]
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train" / f"{file_id}.jpg", public / "test" / f"{file_id}.jpg") for file_id in new_test["StudyInstanceUID"]
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
-    for file_id in new_test["StudyInstanceUID"]:
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.jpg",
-            dst=public / "test" / f"{file_id}.jpg",
-        )
-
-    assert len(list(public.glob("train/*.jpg"))) == len(
+    assert len(train_copies) == len(
         new_train
-    ), f"Expected {len(new_train)} files in public train, got {len(list(public.glob('train/*.jpg')))}"
-    assert len(list(public.glob("test/*.jpg"))) == len(
+    ), f"Expected {len(new_train)} files in public train, got {len(train_copies)}"
+    assert len(test_copies) == len(
         new_test
-    ), f"Expected {len(new_test)} files in public test, got {len(list(public.glob('test/*.jpg')))}"
+    ), f"Expected {len(new_test)} files in public test, got {len(test_copies)}"
 
     # Create a sample submission file
     submission_df = new_test[["StudyInstanceUID"] + CLASSES]

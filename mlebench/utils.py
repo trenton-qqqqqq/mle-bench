@@ -3,10 +3,12 @@ import importlib
 import json
 import logging
 import os
+import shutil
 import sys
 import time
 import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from logging import Logger
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -200,7 +202,15 @@ def extract(
             ref.extractall(dst)
     elif compressed.suffix == ".zip":
         with zipfile.ZipFile(compressed, "r") as ref:
-            ref.extractall(dst)
+            members = ref.namelist()
+
+        def _extract_member(member: str) -> None:
+            with zipfile.ZipFile(compressed, "r") as zf:
+                zf.extract(member, dst)
+
+        max_workers = min(8, len(members))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            list(executor.map(_extract_member, members))
     else:
         raise NotImplementedError(f"Unsupported compression format: `{compressed.suffix}`.")
 
@@ -213,6 +223,56 @@ def extract(
 
         for fpath in to_extract:
             extract(fpath, fpath.parent, recursive=True, already_extracted=already_extracted)
+
+
+def spot_check_copies(copies: list[tuple[Path, Path]], pct: float = 0.1, max_n: int = 1000) -> None:
+    """Verify that a sample of destinations exist after copying.
+
+    Checks up to pct*len(copies) evenly-spaced entries (capped at max_n) rather
+    than scanning the entire directory, avoiding slow recursive glob traversals.
+    """
+    if not copies:
+        return
+    n = min(max(1, int(len(copies) * pct)), max_n)
+    step = max(1, len(copies) // n)
+    sample = [copies[i] for i in range(0, len(copies), step)][:n]
+    for _, dst in sample:
+        assert dst.exists(), f"Expected {dst} to exist after copy"
+
+
+def parallel_copy(
+    copies: list[tuple[Path, Path]],
+    desc: str = "Copying files",
+    max_workers: int = 8,
+) -> None:
+    """Copy a list of (src, dst) file pairs in parallel, creating parent directories as needed."""
+
+    def _copy(args: tuple[Path, Path]) -> None:
+        src, dst = args
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        list(tqdm(executor.map(_copy, copies), total=len(copies), desc=desc))
+
+    spot_check_copies(copies)
+
+
+def parallel_copytree(
+    copies: list[tuple[Path, Path]],
+    desc: str = "Copying directories",
+    max_workers: int = 8,
+) -> None:
+    """Copy a list of (src_dir, dst_dir) directory pairs in parallel."""
+
+    def _copytree(args: tuple[Path, Path]) -> None:
+        src, dst = args
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        list(tqdm(executor.map(_copytree, copies), total=len(copies), desc=desc))
+
+    spot_check_copies(copies)
 
 
 def is_empty(dir: Path) -> bool:

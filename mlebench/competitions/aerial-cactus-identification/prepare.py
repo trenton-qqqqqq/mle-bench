@@ -2,9 +2,7 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
-
-from mlebench.utils import compress, extract, read_csv
+from mlebench.utils import compress, extract, parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -26,12 +24,15 @@ def prepare(raw: Path, public: Path, private: Path):
 
     # copy
     (public / "train").mkdir(parents=True, exist_ok=True)
-    for image_id in tqdm(new_train["id"], desc="Copying train images", total=len(new_train)):
-        shutil.copy(raw / "train" / image_id, public / "train" / image_id)
-
     (public / "test").mkdir(parents=True, exist_ok=True)
-    for image_id in tqdm(new_test["id"], desc="Copying test images", total=len(new_test)):
-        shutil.copy(raw / "train" / image_id, public / "test" / image_id)
+    parallel_copy(
+        [(raw / "train" / image_id, public / "train" / image_id) for image_id in new_train["id"]],
+        desc="Copying train images",
+    )
+    parallel_copy(
+        [(raw / "train" / image_id, public / "test" / image_id) for image_id in new_test["id"]],
+        desc="Copying test images",
+    )
 
     # and then recompress
     compress(public / "train", public / "train.zip")

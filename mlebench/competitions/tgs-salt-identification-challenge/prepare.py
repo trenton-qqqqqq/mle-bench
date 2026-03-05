@@ -3,7 +3,7 @@ from pathlib import Path
 
 from sklearn.model_selection import train_test_split
 
-from mlebench.utils import extract, read_csv
+from mlebench.utils import extract, parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path) -> None:
@@ -50,24 +50,19 @@ def prepare(raw: Path, public: Path, private: Path) -> None:
     (public / "train" / "images").mkdir(parents=True, exist_ok=True)
     (public / "train" / "masks").mkdir(parents=True, exist_ok=True)
 
-    for fpath in new_train_imgs:
-        shutil.copyfile(
-            src=fpath,
-            dst=public / "train" / "images" / fpath.name,
-        )
-
-        shutil.copyfile(
-            src=raw / "competition_data" / "train" / "masks" / fpath.name,
-            dst=public / "train" / "masks" / fpath.name,
-        )
+    parallel_copy(
+        [pair for fpath in new_train_imgs for pair in [
+            (fpath, public / "train" / "images" / fpath.name),
+            (raw / "competition_data" / "train" / "masks" / fpath.name, public / "train" / "masks" / fpath.name),
+        ]],
+        desc="Copying train images and masks",
+    )
 
     (public / "test" / "images").mkdir(parents=True, exist_ok=True)
-
-    for fpath in new_test_imgs:
-        shutil.copyfile(
-            src=fpath,
-            dst=public / "test" / "images" / fpath.name,
-        )
+    parallel_copy(
+        [(fpath, public / "test" / "images" / fpath.name) for fpath in new_test_imgs],
+        desc="Copying test images",
+    )
 
     sample_submission = new_test.drop(columns=["rle_mask"]).copy()
     sample_submission["rle_mask"] = "1 1"

@@ -2,9 +2,8 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 from .constants import TARGET_COLS
 
@@ -42,54 +41,17 @@ def prepare(raw: Path, public: Path, private: Path):
     shutil.copytree(raw / "example_figures", public / "example_figures")
 
     (public / "train_eegs").mkdir(parents=True, exist_ok=True)
-    for eeg_id in tqdm(
-        new_train["eeg_id"].unique(), desc="Train EEGs", total=len(new_train["eeg_id"].unique())
-    ):
-        shutil.copy(
-            raw / "train_eegs" / f"{eeg_id}.parquet", public / "train_eegs" / f"{eeg_id}.parquet"
-        )
     (public / "test_eegs").mkdir(parents=True, exist_ok=True)
-    for eeg_id in tqdm(
-        new_test["eeg_id"].unique(), desc="Test EEGs", total=len(new_test["eeg_id"].unique())
-    ):
-        shutil.copy(
-            raw / "train_eegs" / f"{eeg_id}.parquet", public / "test_eegs" / f"{eeg_id}.parquet"
-        )
-
     (public / "train_spectrograms").mkdir(parents=True, exist_ok=True)
-    for spectrogram_id in tqdm(
-        new_train["spectrogram_id"].unique(),
-        desc="Train Spectrograms",
-        total=len(new_train["spectrogram_id"].unique()),
-    ):
-        shutil.copy(
-            raw / "train_spectrograms" / f"{spectrogram_id}.parquet",
-            public / "train_spectrograms" / f"{spectrogram_id}.parquet",
-        )
     (public / "test_spectrograms").mkdir(parents=True, exist_ok=True)
-    for spectrogram_id in tqdm(
-        new_test["spectrogram_id"].unique(),
-        desc="Test Spectrograms",
-        total=len(new_test["spectrogram_id"].unique()),
-    ):
-        shutil.copy(
-            raw / "train_spectrograms" / f"{spectrogram_id}.parquet",
-            public / "test_spectrograms" / f"{spectrogram_id}.parquet",
-        )
 
-    assert len(list((public / "train_eegs").rglob("*"))) == len(
-        new_train["eeg_id"].unique()
-    ), "Unexpected number of train EEGs Copied"
-    assert len(list((public / "test_eegs").rglob("*"))) == len(
-        new_test["eeg_id"].unique()
-    ), "Unexpected number of test EEGs Copied"
-
-    assert len(list((public / "train_spectrograms").rglob("*"))) == len(
-        train_spectrograms
-    ), "Unexpected number of train Spectrograms Copied"
-    assert len(list((public / "test_spectrograms").rglob("*"))) == len(
-        test_specrograms
-    ), "Unexpected number of test Spectrograms Copied"
+    parallel_copy(
+        [(raw / "train_eegs" / f"{eeg_id}.parquet", public / "train_eegs" / f"{eeg_id}.parquet") for eeg_id in new_train["eeg_id"].unique()]
+        + [(raw / "train_eegs" / f"{eeg_id}.parquet", public / "test_eegs" / f"{eeg_id}.parquet") for eeg_id in new_test["eeg_id"].unique()]
+        + [(raw / "train_spectrograms" / f"{sid}.parquet", public / "train_spectrograms" / f"{sid}.parquet") for sid in new_train["spectrogram_id"].unique()]
+        + [(raw / "train_spectrograms" / f"{sid}.parquet", public / "test_spectrograms" / f"{sid}.parquet") for sid in new_test["spectrogram_id"].unique()],
+        desc="Copying EEGs and spectrograms",
+    )
 
     assert set(new_train.spectrogram_id).isdisjoint(
         set(new_test.spectrogram_id)

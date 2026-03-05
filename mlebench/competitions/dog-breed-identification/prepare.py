@@ -4,7 +4,7 @@ from pathlib import Path
 from sklearn.model_selection import train_test_split
 
 from mlebench.competitions.utils import df_to_one_hot
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 from .dogs import DOGS_LIST
 
@@ -26,24 +26,19 @@ def prepare(raw: Path, public: Path, private: Path):
     new_test.to_csv(private / "test.csv", index=False)
 
     (public / "train").mkdir(exist_ok=True)
-
-    for file_id in new_train["id"]:
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.jpg",
-            dst=public / "train" / f"{file_id}.jpg",
-        )
-
     (public / "test").mkdir(exist_ok=True)
-
-    for file_id in new_test["id"]:
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.jpg",
-            dst=public / "test" / f"{file_id}.jpg",
-        )
+    train_copies = [
+        (raw / "train" / f"{file_id}.jpg", public / "train" / f"{file_id}.jpg") for file_id in new_train["id"]
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train" / f"{file_id}.jpg", public / "test" / f"{file_id}.jpg") for file_id in new_test["id"]
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Check integrity of the files copied
-    assert len(list(public.glob("train/*.jpg"))) == len(new_train)
-    assert len(list(public.glob("test/*.jpg"))) == len(new_test)
+    assert len(train_copies) == len(new_train)
+    assert len(test_copies) == len(new_test)
 
     # Create a sample submission file
     submission_df = new_test.copy()

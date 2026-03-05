@@ -5,7 +5,7 @@ from typing import Dict
 
 import pandas as pd
 
-from mlebench.utils import extract, read_csv
+from mlebench.utils import extract, parallel_copy, read_csv
 
 
 def filter_and_write_file(src: Path, dst: Path, old_id_to_new: Dict[int, int]):
@@ -110,6 +110,7 @@ def prepare(raw: Path, public: Path, private: Path):
     ), f"Expected {len(test_rec_ids)*19} entires in sample_submission.csv, got {len(pd.DataFrame(data))}"
 
     # Copy over species list
+    print(f"Copying species_list.txt to {public / 'essential_data/species_list.txt'}")
     shutil.copyfile(
         src=raw / "mlsp_contest_dataset/essential_data/species_list.txt",
         dst=public / "essential_data/species_list.txt",
@@ -117,49 +118,44 @@ def prepare(raw: Path, public: Path, private: Path):
 
     # Copy over all src waves from train+test set
     (public / "essential_data/src_wavs").mkdir(exist_ok=True)
-    for filename in rec_id2filename["filename"]:
-        shutil.copyfile(
-            src=raw / "mlsp_contest_dataset/essential_data/src_wavs" / f"{filename}.wav",
-            dst=public / "essential_data/src_wavs" / f"{filename}.wav",
-        )
+    parallel_copy(
+        [(raw / "mlsp_contest_dataset/essential_data/src_wavs" / f"{filename}.wav",
+          public / "essential_data/src_wavs" / f"{filename}.wav")
+         for filename in rec_id2filename["filename"]],
+        desc="Copying src wavs",
+    )
 
     # Copy over train+test filtered spectrograms, segmentation examples, spectrograms, and supervised segmentation
     (public / "supplemental_data/filtered_spectrograms").mkdir(exist_ok=True)
     (public / "supplemental_data/segmentation_examples").mkdir(exist_ok=True)
     (public / "supplemental_data/spectrograms").mkdir(exist_ok=True)
     (public / "supplemental_data/supervised_segmentation").mkdir(exist_ok=True)
-    for filename in rec_id2filename["filename"]:
-        shutil.copyfile(
-            src=raw
-            / "mlsp_contest_dataset/supplemental_data/filtered_spectrograms"
-            / f"{filename}.bmp",
-            dst=public / "supplemental_data/filtered_spectrograms" / f"{filename}.bmp",
+    supplemental_copies = [
+        pair
+        for filename in rec_id2filename["filename"]
+        for pair in [
+            (raw / "mlsp_contest_dataset/supplemental_data/filtered_spectrograms" / f"{filename}.bmp",
+             public / "supplemental_data/filtered_spectrograms" / f"{filename}.bmp"),
+            (raw / "mlsp_contest_dataset/supplemental_data/spectrograms" / f"{filename}.bmp",
+             public / "supplemental_data/spectrograms" / f"{filename}.bmp"),
+            (raw / "mlsp_contest_dataset/supplemental_data/supervised_segmentation" / f"{filename}.bmp",
+             public / "supplemental_data/supervised_segmentation" / f"{filename}.bmp"),
+        ] + (
+            [(raw / "mlsp_contest_dataset/supplemental_data/segmentation_examples" / f"{filename}.bmp",
+              public / "supplemental_data/segmentation_examples" / f"{filename}.bmp")]
+            if os.path.exists(raw / "mlsp_contest_dataset/supplemental_data/segmentation_examples" / f"{filename}.bmp")
+            else []
         )
-        if os.path.exists(
-            raw / "mlsp_contest_dataset/supplemental_data/segmentation_examples" / f"{filename}.bmp"
-        ):
-            shutil.copyfile(
-                src=raw
-                / "mlsp_contest_dataset/supplemental_data/segmentation_examples"
-                / f"{filename}.bmp",
-                dst=public / "supplemental_data/segmentation_examples" / f"{filename}.bmp",
-            )
-        shutil.copyfile(
-            src=raw / "mlsp_contest_dataset/supplemental_data/spectrograms" / f"{filename}.bmp",
-            dst=public / "supplemental_data/spectrograms" / f"{filename}.bmp",
-        )
-        shutil.copyfile(
-            src=raw
-            / "mlsp_contest_dataset/supplemental_data/supervised_segmentation"
-            / f"{filename}.bmp",
-            dst=public / "supplemental_data/supervised_segmentation" / f"{filename}.bmp",
-        )
+    ]
+    parallel_copy(supplemental_copies, desc="Copying supplemental data")
 
     # Copy over remaining files
+    print(f"Copying segment_clusters.bmp to {public / 'supplemental_data/segment_clusters.bmp'}")
     shutil.copyfile(
         src=raw / "mlsp_contest_dataset/supplemental_data/segment_clusters.bmp",
         dst=public / "supplemental_data/segment_clusters.bmp",
     )
+    print(f"Copying segment_mosaic.bmp to {public / 'supplemental_data/segment_mosaic.bmp'}")
     shutil.copyfile(
         src=raw / "mlsp_contest_dataset/supplemental_data/segment_mosaic.bmp",
         dst=public / "supplemental_data/segment_mosaic.bmp",

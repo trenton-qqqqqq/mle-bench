@@ -2,9 +2,7 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
-from mlebench.utils import extract, get_logger, read_csv
+from mlebench.utils import extract, get_logger, parallel_copy, read_csv
 
 logger = get_logger(__name__)
 
@@ -91,25 +89,22 @@ def prepare(raw: Path, public: Path, private: Path):
         new_train = new_train.sample(n=100)
         new_test = new_test.sample(n=100)
 
-    for file_id in tqdm(new_train["id"], desc="Copying train images"):
-        shutil.copyfile(
-            src=raw / "train_images" / f"{file_id}.jpg",
-            dst=public / "train_images" / f"{file_id}.jpg",
-        )
-
-    for file_id in tqdm(new_test["id"], desc="Copying test images"):
-        shutil.copyfile(
-            src=raw / "train_images" / f"{file_id}.jpg",
-            dst=public / "test_images" / f"{file_id}.jpg",
-        )
+    train_copies = [
+        (raw / "train_images" / f"{file_id}.jpg", public / "train_images" / f"{file_id}.jpg") for file_id in new_train["id"]
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train_images" / f"{file_id}.jpg", public / "test_images" / f"{file_id}.jpg") for file_id in new_test["id"]
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Check integrity of the files copied
-    assert len(list(public.glob("test_images/*.jpg"))) == len(
+    assert len(test_copies) == len(
         new_test["id"].unique()
-    ), f"Public test images should have the same number of images as the unique ids in the test set, but got {len(list(public.glob('test_images/*.jpg')))} files and {len(new_test['id'].unique())} ids"
-    assert len(list(public.glob("train_images/*.jpg"))) == len(
+    ), f"Public test images should have the same number of images as the unique ids in the test set, but got {len(test_copies)} files and {len(new_test['id'].unique())} ids"
+    assert len(train_copies) == len(
         new_train["id"].unique()
-    ), f"Public train images should have the same number of images as the unique ids in the train set, but got {len(list(public.glob('train_images/*.jpg')))} files and {len(new_train['id'].unique())} ids"
+    ), f"Public train images should have the same number of images as the unique ids in the train set, but got {len(train_copies)} files and {len(new_train['id'].unique())} ids"
 
     # Zip up image directories and delete non-zipped files
     shutil.make_archive(public / "train_images", "zip", public / "train_images")

@@ -3,7 +3,8 @@ import shutil
 from pathlib import Path
 
 import pandas as pd
-from tqdm import tqdm
+
+from mlebench.utils import parallel_copy
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -39,32 +40,32 @@ def prepare(raw: Path, public: Path, private: Path):
 
     # Copy files to new directories
     (public / "train2").mkdir(exist_ok=True, parents=True)
-    for idx, sample in enumerate(tqdm(new_train)):
-        # Replace index part of filename with new index
-        new_sample_name = re.sub(r"TRAIN\d+", f"TRAIN{idx}", sample.name)
-        new_sample = public / "train2" / new_sample_name
-        shutil.copy(sample, new_sample)
+    train_copies = [
+        (sample, public / "train2" / re.sub(r"TRAIN\d+", f"TRAIN{idx}", sample.name))
+        for idx, sample in enumerate(new_train)
+    ]
+    parallel_copy(train_copies, desc="Copying train files")
 
-    answer_rows = []  # While we're at it, collect answers for the new test set
+    answer_rows = []  # Collect answers for the new test set
     (public / "test2").mkdir(exist_ok=True, parents=True)
-    for idx, sample in enumerate(tqdm(new_test)):
+    test_copies = []
+    for idx, sample in enumerate(new_test):
         # Replace everything after the TRAIN{idx} part of the filename
         # (replaces index as well as label part of filename)
         new_sample_name = sample.name.split("TRAIN")[0] + f"Test{idx}.aif"
-        new_sample = public / "test2" / new_sample_name
-        shutil.copy(sample, new_sample)
-
+        test_copies.append((sample, public / "test2" / new_sample_name))
         # Add to new test set answers
         answer_rows.append(
             {"clip": new_sample_name, "probability": 1 if sample.stem.endswith("_1") else 0}
         )
+    parallel_copy(test_copies, desc="Copying test files")
 
     assert len(new_train) == len(
-        list((public / "train2").glob("*.aif"))
-    ), f"Expected {len(new_train)} samples in new_train ({len(list((public / 'train2').glob('*.aif')))}"
+        train_copies
+    ), f"Expected {len(new_train)} samples in new_train ({len(train_copies)})"
     assert len(new_test) == len(
-        list((public / "test2").glob("*.aif"))
-    ), f"Expected {len(new_test)} samples in new_test ({len(list((public / 'test2').glob('*.aif')))}"
+        test_copies
+    ), f"Expected {len(new_test)} samples in new_test ({len(test_copies)})"
     assert (
         len(new_train) + len(new_test) == n_train_old
     ), f"Expected {n_train_old} total samples in new_train ({len(new_train)}) and new_test ({len(new_test)})"

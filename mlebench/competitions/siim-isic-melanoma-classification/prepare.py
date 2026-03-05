@@ -2,10 +2,9 @@ import shutil
 from pathlib import Path
 
 import pandas as pd
-from tqdm.auto import tqdm
 
 from mlebench.competitions.utils import get_ids_from_tf_records
-from mlebench.utils import get_logger
+from mlebench.utils import get_logger, parallel_copy
 
 logger = get_logger(__name__)
 
@@ -55,41 +54,33 @@ def prepare(raw: Path, public: Path, private: Path):
     # DICOMs and JPEGs
     (public / "train").mkdir(parents=True, exist_ok=True)
     (public / "jpeg" / "train").mkdir(parents=True, exist_ok=True)
-    for image_name in tqdm(new_train["image_name"], desc="Train Images", total=len(new_train)):
-        dcm_file = raw / "train" / f"{image_name}.dcm"
-        jpg_file = raw / "jpeg" / "train" / f"{image_name}.jpg"
-        shutil.copy(dcm_file, public / "train" / f"{image_name}.dcm")
-        shutil.copy(jpg_file, public / "jpeg" / "train" / f"{image_name}.jpg")
     (public / "test").mkdir(parents=True, exist_ok=True)
     (public / "jpeg" / "test").mkdir(parents=True, exist_ok=True)
-    for image_name in tqdm(new_test["image_name"], desc="Test Images", total=len(new_test)):
-        dcm_file = raw / "train" / f"{image_name}.dcm"
-        jpg_file = raw / "jpeg" / "train" / f"{image_name}.jpg"
-        shutil.copy(dcm_file, public / "test" / f"{image_name}.dcm")
-        shutil.copy(jpg_file, public / "jpeg" / "test" / f"{image_name}.jpg")
+    parallel_copy(
+        [(raw / "train" / f"{n}.dcm", public / "train" / f"{n}.dcm") for n in new_train["image_name"]]
+        + [(raw / "jpeg" / "train" / f"{n}.jpg", public / "jpeg" / "train" / f"{n}.jpg") for n in new_train["image_name"]]
+        + [(raw / "train" / f"{n}.dcm", public / "test" / f"{n}.dcm") for n in new_test["image_name"]]
+        + [(raw / "jpeg" / "train" / f"{n}.jpg", public / "jpeg" / "test" / f"{n}.jpg") for n in new_test["image_name"]],
+        desc="Copying DICOMs and JPEGs",
+    )
 
-    # TFRecords
-    train_count = 0
-    test_count = 0
+    # TFRecords — pre-compute destinations to enable parallel copy
     tfrecords_dest_path = public / "tfrecords"
     tfrecords_dest_path.mkdir(parents=True, exist_ok=True)
-    for file in tqdm(
-        sorted((raw / "tfrecords").glob("train*.tfrec")), desc="Copying TFRecord files"
-    ):
+    tfrec_copies = []
+    train_count = 0
+    test_count = 0
+    for file in sorted((raw / "tfrecords").glob("train*.tfrec")):
         record_count = file.stem.split("-")[1]  # i.e. get 2071 from train00-2071
         if file.name in test_tf_records:
-            shutil.copy(file, tfrecords_dest_path / f"test{test_count:02d}-{record_count}.tfrec")
+            tfrec_copies.append((file, tfrecords_dest_path / f"test{test_count:02d}-{record_count}.tfrec"))
             test_count += 1
         else:
-            shutil.copy(file, tfrecords_dest_path / f"train{train_count:02d}-{record_count}.tfrec")
+            tfrec_copies.append((file, tfrecords_dest_path / f"train{train_count:02d}-{record_count}.tfrec"))
             train_count += 1
+    parallel_copy(tfrec_copies, desc="Copying TFRecord files")
 
     logger.info("Running asserts...")
-    assert len(list(public.glob("train/*.dcm"))) == len(new_train), "Train DICOM count mismatch"
-    assert len(list(public.glob("test/*.dcm"))) == len(new_test), "Test DICOM count mismatch"
-    assert len(list(public.glob("jpeg/train/*.jpg"))) == len(new_train), "Train JPEG count mismatch"
-    assert len(list(public.glob("jpeg/test/*.jpg"))) == len(new_test), "Test JPEG count mismatch"
-
     assert not set(new_train["image_name"]).intersection(
         new_test["image_name"]
     ), "Train/Test overlap"

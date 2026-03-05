@@ -8,7 +8,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from tqdm import tqdm
 
-from mlebench.utils import get_logger
+from mlebench.utils import get_logger, parallel_copy
 
 logger = get_logger(__name__)
 
@@ -197,46 +197,37 @@ def prepare(raw: Path, public: Path, private: Path):
     ), "Mismatched 'id' columns between answers and sample submission"
 
     # Copy train images
-    train_images_copied = 0
-    for category_id, annotation_image_metadata in tqdm(
-        train_annotation_image_metadata_by_category.items(),
-        desc="Copying train images grouped by category",
-    ):
-        for idx, annotation_image in enumerate(annotation_image_metadata):
-            if dev_mode and idx >= image_count:
-                break
-            old_path = raw / annotation_image["image"]["file_name"]
-            new_path = public / annotation_image["image"]["file_name"]
-            new_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(old_path, new_path)
-            train_images_copied += 1
+    train_copies = [
+        (raw / annotation_image["image"]["file_name"], public / annotation_image["image"]["file_name"])
+        for category_id, annotation_image_metadata in train_annotation_image_metadata_by_category.items()
+        for idx, annotation_image in enumerate(annotation_image_metadata)
+        if not (dev_mode and idx >= image_count)
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
 
     # Copy test images
-    test_images_copied = 0
-    for image_info in tqdm(new_test_metadata["images"], desc="Copying test images"):
-        if dev_mode and test_images_copied >= image_count:
-            break
-        old_path = raw / new_to_old_file_name[image_info["file_name"]]
-        new_path = public / image_info["file_name"]
-        new_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(old_path, new_path)
-        test_images_copied += 1
+    test_copies = [
+        (raw / new_to_old_file_name[image_info["file_name"]], public / image_info["file_name"])
+        for idx, image_info in enumerate(new_test_metadata["images"])
+        if not (dev_mode and idx >= image_count)
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
-    logger.info(f"Copied {train_images_copied} train images and {test_images_copied} test images")
+    logger.info(f"Copied {len(train_copies)} train images and {len(test_copies)} test images")
 
     if not dev_mode:
-        assert len(list((public / "train_val2019").glob("**/*.jpg"))) == len(
+        assert len(train_copies) == len(
             new_train_metadata["images"]
-        ), f"Mismatching number of images in train_images, got {len(list((public / 'train_val2019').glob('**/*.jpg')))}"
+        ), f"Mismatching number of images in train_images, got {len(train_copies)}"
 
         assert len(new_train_metadata["annotations"]) == len(
             new_train_metadata["images"]
         ), f"Mismatching number of annotations in train_metadata, got {len(new_train_metadata['annotations'])}"
 
     if not dev_mode:
-        assert len(list((public / "test2019").glob("**/*.jpg"))) == len(
+        assert len(test_copies) == len(
             new_test_metadata["images"]
-        ), f"Mismatching number of images in test_images, got {len(list((public / 'test2019').glob('**/*.jpg')))}"
+        ), f"Mismatching number of images in test_images, got {len(test_copies)}"
 
         assert len(new_test_metadata["annotations"]) == len(
             new_test_metadata["images"]

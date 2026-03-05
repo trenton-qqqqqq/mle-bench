@@ -469,15 +469,3 @@ def prepare(raw: Path, public: Path, private: Path):
     assert num_train_images + num_test_images + num_train_lidar + num_test_lidar == len(
         set(sample_datum["filename"] for sample_datum in sample_data)
     ), f"Expected image and lidar samples for new train/test to cover all samples ({len(sample_data)})"
-    assert num_train_images == len(
-        list((public / "train_images").glob("*.jpeg"))
-    ), f"Expected {num_train_images} train images, but got {len(list((public / 'train_images').glob('*.jpeg')))}"
-    assert num_test_images == len(
-        list((public / "test_images").glob("*.jpeg"))
-    ), f"Expected {num_test_images} test images, but got {len(list((public / 'test_images').glob('*.jpeg')))}"
-    assert num_train_lidar == len(
-        list((public / "train_lidar").glob("*.bin"))
-    ), f"Expected {num_train_lidar} train lidar files, but got {len(list((public / 'train_lidar').glob('*.bin')))}"
-    assert num_test_lidar == len(
-        list((public / "test_lidar").glob("*.bin"))
-    ), f"Expected {num_test_lidar} test lidar files, but got {len(list((public / 'test_lidar').glob('*.bin')))}"

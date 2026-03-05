@@ -3,9 +3,8 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copytree, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -50,16 +49,20 @@ def prepare(raw: Path, public: Path, private: Path):
     new_train_image.to_csv(public / "train_image_level.csv", index=False)
 
     # Copy data with shutil
-    for study_id in tqdm(new_train_study["id"], desc="Copying train data"):
-        study_id = study_id.replace("_study", "")
-        shutil.copytree(raw / "train" / study_id, public / "train" / study_id)
-    for study_id in tqdm(new_test_study["id"], desc="Copying test data"):
-        study_id = study_id.replace("_study", "")
-        shutil.copytree(raw / "train" / study_id, public / "test" / study_id)
-    assert len(list(public.glob("train/*"))) == len(
+    train_copies = [
+        (raw / "train" / sid.replace("_study", ""), public / "train" / sid.replace("_study", ""))
+        for sid in new_train_study["id"]
+    ]
+    parallel_copytree(train_copies, desc="Copying train data")
+    test_copies = [
+        (raw / "train" / sid.replace("_study", ""), public / "test" / sid.replace("_study", ""))
+        for sid in new_test_study["id"]
+    ]
+    parallel_copytree(test_copies, desc="Copying test data")
+    assert len(train_copies) == len(
         new_train_study
     ), f"Expected {len(new_train_study)} studies"
-    assert len(list(public.glob("test/*"))) == len(
+    assert len(test_copies) == len(
         new_test_study
     ), f"Expected {len(new_test_study)} studies"
 

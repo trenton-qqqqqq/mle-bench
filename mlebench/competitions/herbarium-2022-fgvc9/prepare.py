@@ -7,7 +7,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from tqdm import tqdm
 
-from mlebench.utils import get_logger
+from mlebench.utils import get_logger, parallel_copy
 
 logger = get_logger(__name__)
 
@@ -87,14 +87,14 @@ def prepare(raw: Path, public: Path, private: Path):
             "images": [],
         }
     )
+    train_copies = []
     with tqdm(
-        desc="Creating new train dataset",
+        desc="Building train metadata",
         total=train_sample_count,
     ) as pbar:
         for category_id, annotations_images in train_annotations_images_by_category.items():
             # Create a nested directory from category_id, e.g. 15504 -> "155/04" or 3 -> "000/03"
             category_subdir = f"{category_id // 100:03d}/{category_id % 100:02d}"
-            (public / "train_images" / category_subdir).mkdir(exist_ok=True, parents=True)
             for idx, annotation_image in enumerate(annotations_images):
                 # Update the image_id and file_name so that we don't have gaps in the image_id
                 # (after doing train/test split, image ids are not contiguous within train)
@@ -113,21 +113,22 @@ def prepare(raw: Path, public: Path, private: Path):
                 new_image["file_name"] = new_file_name
                 new_train_metadata["images"].append(new_image)
 
-                # Copy file from raw to public
-                src_path = raw / "train_images" / annotation_image["image"]["file_name"]
-                dst_path = public / "train_images" / new_file_name
-                shutil.copyfile(src=src_path, dst=dst_path)
-
+                train_copies.append((
+                    raw / "train_images" / annotation_image["image"]["file_name"],
+                    public / "train_images" / new_file_name,
+                ))
                 pbar.update(1)
+
+    parallel_copy(train_copies, desc="Copying train images")
 
     with open(public / "train_metadata.json", "w") as f:
         json.dump(new_train_metadata, f, indent=4, sort_keys=True)
 
-    assert len(list((public / "train_images").glob("**/*.jpg"))) == len(
+    assert len(train_copies) == len(
         new_train_metadata["images"]
     ), (
         f"Expected {len(new_train_metadata['images'])} images in train_images, but found"
-        f"{len(list((public / 'train_images').glob('**/*.jpg')))}"
+        f"{len(train_copies)}"
     )
     assert len(new_train_metadata["annotations"]) == len(new_train_metadata["images"]), (
         f"Mismatching number of annotations ({len(new_train_metadata['annotations'])}) "
@@ -147,9 +148,10 @@ def prepare(raw: Path, public: Path, private: Path):
         item for sublist in test_annotations_images_by_category.values() for item in sublist
     ]
     random.Random(0).shuffle(test_annotations_images)
+    test_copies = []
     for idx, annotation_image in tqdm(
         enumerate(test_annotations_images),
-        desc="Creating new test dataset",
+        desc="Building test metadata",
         total=len(test_annotations_images),
     ):
         # Update the image_id and file_name so that we don't have gaps in the image_id
@@ -169,22 +171,23 @@ def prepare(raw: Path, public: Path, private: Path):
         new_image["file_name"] = new_file_name
         new_test_metadata["images"].append(new_image)
 
-        # Copy file from raw to public
-        src_path = raw / "train_images" / annotation_image["image"]["file_name"]
-        dst_path = public / "test_images" / new_file_name
-        dst_path.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copyfile(src=src_path, dst=dst_path)
+        test_copies.append((
+            raw / "train_images" / annotation_image["image"]["file_name"],
+            public / "test_images" / new_file_name,
+        ))
+
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Save new test metadata
     with open(public / "test_metadata.json", "w") as f:
         # The public data only contains the image metadata, not the annotations nor anything else
         json.dump(new_test_metadata["images"], f, indent=4, sort_keys=True)
 
-    assert len(list((public / "test_images").glob("**/*.jpg"))) == len(
+    assert len(test_copies) == len(
         new_test_metadata["images"]
     ), (
         f"Expected {len(new_test_metadata['images'])} images in test_images, but found"
-        f"{len(list((public / 'test_images').glob('**/*.jpg')))}"
+        f"{len(test_copies)}"
     )
     assert len(new_test_metadata["annotations"]) == len(new_test_metadata["images"]), (
         f"Mismatching number of annotations ({len(new_test_metadata['annotations'])}) "

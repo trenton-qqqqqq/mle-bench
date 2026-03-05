@@ -2,9 +2,7 @@ import random
 import shutil
 from pathlib import Path
 
-from tqdm.auto import tqdm
-
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, parallel_copytree, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -173,47 +171,31 @@ def prepare(raw: Path, public: Path, private: Path):
     # Now that splitting is done, copy over images accordingly
     (public / "segmentations").mkdir(exist_ok=True)
 
-    for file_id in tqdm(
-        new_segmentations_ids, desc="Copying segmentations", total=len(new_segmentations_ids)
-    ):
-        shutil.copyfile(
-            src=old_train_segmentation_path / f"{file_id}.nii",
-            dst=public / "segmentations" / f"{file_id}.nii",
-        )
+    seg_copies = [
+        (old_train_segmentation_path / f"{file_id}.nii", public / "segmentations" / f"{file_id}.nii")
+        for file_id in new_segmentations_ids
+    ]
+    parallel_copy(seg_copies, desc="Copying segmentations")
 
-    (public / "train_images").mkdir(exist_ok=True)
-    for study_id in tqdm(
-        train["StudyInstanceUID"],
-        desc="Copying train images",
-        total=len(train),
-        unit="StudyInstance",
-    ):
-        shutil.copytree(
-            src=raw / "train_images" / study_id,
-            dst=public / "train_images" / study_id,
-            dirs_exist_ok=True,
-        )
-    (public / "test_images").mkdir(exist_ok=True)
-    for study_id in tqdm(
-        public_test["StudyInstanceUID"].unique(),
-        desc="Copying test images",
-        total=public_test["StudyInstanceUID"].nunique(),
-        unit="StudyInstance",
-    ):
-        shutil.copytree(
-            src=raw / "train_images" / study_id,
-            dst=public / "test_images" / study_id,
-            dirs_exist_ok=True,
-        )
+    train_copies = [
+        (raw / "train_images" / study_id, public / "train_images" / study_id)
+        for study_id in train["StudyInstanceUID"]
+    ]
+    parallel_copytree(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train_images" / study_id, public / "test_images" / study_id)
+        for study_id in public_test["StudyInstanceUID"].unique()
+    ]
+    parallel_copytree(test_copies, desc="Copying test images")
 
-    assert len(list((public / "segmentations").glob("*.nii"))) == len(
+    assert len(seg_copies) == len(
         new_segmentations_ids
     ), "Incorrect number of segmentations copied"
     # check that all the right image directories are copied
-    assert len(list((public / "train_images").glob("*"))) == len(
+    assert len(train_copies) == len(
         train
     ), "Incorrect number of train images copied"
 
     assert (
-        len(list((public / "test_images").glob("*"))) == public_test["StudyInstanceUID"].nunique()
+        len(test_copies) == public_test["StudyInstanceUID"].nunique()
     ), "Incorrect number of test images copied"

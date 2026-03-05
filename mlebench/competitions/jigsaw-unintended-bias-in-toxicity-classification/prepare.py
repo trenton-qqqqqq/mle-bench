@@ -10,7 +10,9 @@ def prepare(raw: Path, public: Path, private: Path):
     test_without_labels = test[["id", "comment_text"]]
 
     # Copy over files
+    print(f"Copying {raw / 'test_private_expanded.csv'} to {private / 'test.csv'}")
     shutil.copy(raw / "test_private_expanded.csv", private / "test.csv")
+    print(f"Copying {raw / 'train.csv'} to {public / 'train.csv'}")
     shutil.copy(raw / "train.csv", public / "train.csv")
     test_without_labels.to_csv(public / "test.csv", index=False)
 

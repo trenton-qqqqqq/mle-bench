@@ -2,9 +2,8 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -21,21 +20,16 @@ def prepare(raw: Path, public: Path, private: Path):
     sample_submission.to_csv(public / "sample_submission.csv", index=False)
 
     # copy images from raw to prepared/public accordingly
-    (public / "train_images").mkdir(exist_ok=True, parents=True)
-    for image, chain in tqdm(
-        zip(new_train["image"], new_train["chain"]), total=len(new_train), desc="Train images"
-    ):
-        chain = str(chain)
-        (public / "train_images" / chain).mkdir(exist_ok=True, parents=True)
-        shutil.copy(raw / "train_images" / chain / image, public / "train_images" / chain / image)
-
-    (public / "test_images").mkdir(exist_ok=True, parents=True)
-    for image, chain in tqdm(
-        zip(new_test["image"], new_test["chain"]), total=len(new_test), desc="Test images"
-    ):
-        chain = str(chain)
-        (public / "test_images").mkdir(exist_ok=True, parents=True)
-        shutil.copy(raw / "train_images" / chain / image, public / "test_images" / image)
+    parallel_copy(
+        [(raw / "train_images" / str(chain) / image, public / "train_images" / str(chain) / image)
+         for image, chain in zip(new_train["image"], new_train["chain"])],
+        desc="Train images",
+    )
+    parallel_copy(
+        [(raw / "train_images" / str(chain) / image, public / "test_images" / image)
+         for image, chain in zip(new_test["image"], new_test["chain"])],
+        desc="Test images",
+    )
 
     # save private files
     new_test.to_csv(private / "test.csv", index=False)

@@ -2,9 +2,8 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 # columns in train.csv
 train_columns = [
@@ -112,30 +111,23 @@ def prepare(raw: Path, public: Path, private: Path):
     ), "new_test_without_labels and new_train should have disjoint patient_ids"
 
     # finally, split the images
-    (public / "train_images").mkdir(exist_ok=True)
-    for patient_id in tqdm(train_patients, total=len(train_patients)):
-        patient_id_str = str(patient_id)
-        patient_dir = public / "train_images" / patient_id_str
-        patient_dir.mkdir(exist_ok=True)
-        image_ids = new_train[new_train["patient_id"] == patient_id]["image_id"].to_list()
-        for image_id in image_ids:
-            shutil.copy(raw / "train_images" / patient_id_str / f"{image_id}.dcm", patient_dir)
-
-    (public / "test_images").mkdir(exist_ok=True)
-    for patient_id in tqdm(test_patients, total=len(test_patients)):
-        patient_id_str = str(patient_id)
-        patient_dir = public / "test_images" / patient_id_str
-        patient_dir.mkdir(exist_ok=True)
-        image_ids = new_test_without_labels[new_test_without_labels["patient_id"] == patient_id][
-            "image_id"
-        ].to_list()
-        for image_id in image_ids:
-            shutil.copy(raw / "train_images" / patient_id_str / f"{image_id}.dcm", patient_dir)
+    train_copies = [
+        (raw / "train_images" / str(pid) / f"{iid}.dcm", public / "train_images" / str(pid) / f"{iid}.dcm")
+        for pid in train_patients
+        for iid in new_train[new_train["patient_id"] == pid]["image_id"].to_list()
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train_images" / str(pid) / f"{iid}.dcm", public / "test_images" / str(pid) / f"{iid}.dcm")
+        for pid in test_patients
+        for iid in new_test_without_labels[new_test_without_labels["patient_id"] == pid]["image_id"].to_list()
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # final checks
-    assert len(list((public / "train_images").rglob("*.dcm"))) == len(
+    assert len(train_copies) == len(
         new_train
     ), "Number of images in train_images should be equal to the number of rows in new_train"
-    assert len(list((public / "test_images").rglob("*.dcm"))) == len(
+    assert len(test_copies) == len(
         new_test_without_labels
     ), "Number of images in test_images should be equal to the number of rows in new_test_without_labels"

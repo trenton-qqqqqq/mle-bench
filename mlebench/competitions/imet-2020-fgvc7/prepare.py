@@ -2,9 +2,7 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -46,6 +44,7 @@ def prepare(raw: Path, public: Path, private: Path):
     sample_submission_df.to_csv(public / "sample_submission.csv", index=False)
 
     # Copy over files
+    print(f"Copying {raw / 'labels.csv'} to {public / 'labels.csv'}")
     shutil.copyfile(src=raw / "labels.csv", dst=public / "labels.csv")
 
     (public / "test").mkdir(exist_ok=True)
@@ -56,22 +55,19 @@ def prepare(raw: Path, public: Path, private: Path):
         new_train = new_train.head(int(len(new_train) * 0.1))
         answers = answers.head(int(len(answers) * 0.1))
 
-    for file_id in tqdm(new_train["id"], desc="Copying train images"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.png",
-            dst=public / "train" / f"{file_id}.png",
-        )
-
-    for file_id in tqdm(answers["id"], desc="Copying test images"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.png",
-            dst=public / "test" / f"{file_id}.png",
-        )
+    train_copies = [
+        (raw / "train" / f"{file_id}.png", public / "train" / f"{file_id}.png") for file_id in new_train["id"]
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train" / f"{file_id}.png", public / "test" / f"{file_id}.png") for file_id in answers["id"]
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # File copying checks
-    assert len(list(public.glob("train/*.png"))) == len(
+    assert len(train_copies) == len(
         new_train
     ), "Train images should have the same number of images as the train"
-    assert len(list(public.glob("test/*.png"))) == len(
+    assert len(test_copies) == len(
         answers
     ), "Test images should have the same number of images as the test"

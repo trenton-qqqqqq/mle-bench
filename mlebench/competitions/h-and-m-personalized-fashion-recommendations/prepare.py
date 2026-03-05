@@ -62,6 +62,7 @@ def prepare(raw: Path, public: Path, private: Path):
     answers = answers.rename(columns={"article_id": "prediction"})
 
     # Sample submission, which contains all customer ids.
+    print(f"Copying {raw / 'sample_submission.csv'} to {public / 'sample_submission.csv'}")
     shutil.copyfile(
         src=raw / "sample_submission.csv",
         dst=public / "sample_submission.csv",
@@ -73,14 +74,17 @@ def prepare(raw: Path, public: Path, private: Path):
     new_train.to_csv(public / "transactions_train.csv", index=False)
 
     # Copy files and images directory
+    print(f"Copying {raw / 'articles.csv'} to {public / 'articles.csv'}")
     shutil.copyfile(
         src=raw / "articles.csv",
         dst=public / "articles.csv",
     )
+    print(f"Copying {raw / 'customers.csv'} to {public / 'customers.csv'}")
     shutil.copyfile(
         src=raw / "customers.csv",
         dst=public / "customers.csv",
     )
+    print(f"Copying {raw / 'images'} to {public / 'images'}")
     shutil.copytree(
         src=raw / "images",
         dst=public / "images",

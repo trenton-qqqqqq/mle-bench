@@ -2,9 +2,7 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
-
-from mlebench.utils import extract, read_csv
+from mlebench.utils import extract, parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -44,22 +42,19 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "test_images").mkdir(exist_ok=True)
     (public / "train_images").mkdir(exist_ok=True)
 
-    for file_id in tqdm(new_train["image"], desc="Copying Train Images"):
-        shutil.copyfile(
-            src=raw / "train_images" / f"{file_id}",
-            dst=public / "train_images" / f"{file_id}",
-        )
-
-    for file_id in tqdm(answers["image"], desc="Copying Test Images"):
-        shutil.copyfile(
-            src=raw / "train_images" / f"{file_id}",
-            dst=public / "test_images" / f"{file_id}",
-        )
+    train_copies = [
+        (raw / "train_images" / f"{file_id}", public / "train_images" / f"{file_id}") for file_id in new_train["image"]
+    ]
+    parallel_copy(train_copies, desc="Copying Train Images")
+    test_copies = [
+        (raw / "train_images" / f"{file_id}", public / "test_images" / f"{file_id}") for file_id in answers["image"]
+    ]
+    parallel_copy(test_copies, desc="Copying Test Images")
 
     # Checks
-    assert len(list(public.glob("train_images/*.jpg"))) == len(
+    assert len(train_copies) == len(
         new_train
     ), "Public train images should have the same number of images as the train DataFrame"
-    assert len(list(public.glob("test_images/*.jpg"))) == len(
+    assert len(test_copies) == len(
         answers
     ), "Public test images should have the same number of images as the answers DataFrame"

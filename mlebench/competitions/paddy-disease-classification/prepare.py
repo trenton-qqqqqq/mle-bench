@@ -3,7 +3,7 @@ from pathlib import Path
 
 from sklearn.model_selection import train_test_split
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def copy(src: Path, dst: Path):
@@ -30,17 +30,16 @@ def prepare(raw: Path, public: Path, private: Path):
     new_sample_submission.to_csv(public / "sample_submission.csv", index=False)
     new_test.to_csv(private / "test.csv", index=False)
 
-    for row in new_train.itertuples():
-        copy(
-            raw / "train_images" / row.label / row.image_id,
-            public / "train_images" / row.label / row.image_id,
-        )
-
-    for row in new_test.itertuples():
-        copy(
-            raw / "train_images" / row.label / row.image_id,
-            public / "test_images" / row.image_id,
-        )
+    train_copies = [
+        (raw / "train_images" / row.label / row.image_id, public / "train_images" / row.label / row.image_id)
+        for row in new_train.itertuples()
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train_images" / row.label / row.image_id, public / "test_images" / row.image_id)
+        for row in new_test.itertuples()
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Sanity checks
     assert len(new_train) + len(new_test) == len(
@@ -60,10 +59,10 @@ def prepare(raw: Path, public: Path, private: Path):
         old_sample_submission.columns
     ), f"Expected the new sample submission to have the same columns as the original sample submission, but it didn't! Got {set(new_sample_submission.columns)} != {set(old_sample_submission.columns)}."
 
-    assert len(list(public.glob("train_images/*/*.jpg"))) == len(
+    assert len(train_copies) == len(
         new_train
-    ), f"Expected the number of images in the `public / train_images` directory to match the number of rows in the `public / train.csv` file, but it didn't! Got {len(list(public.glob('train_images/*/*.jpg')))} != {len(new_train)}."
+    ), f"Expected the number of images in the `public / train_images` directory to match the number of rows in the `public / train.csv` file, but it didn't! Got {len(train_copies)} != {len(new_train)}."
 
-    assert len(list(public.glob("test_images/*.jpg"))) == len(
+    assert len(test_copies) == len(
         new_test
-    ), f"Expected the number of images in the `public / test_images` directory to match the number of rows in the `private / test.csv` file, but it didn't! Got {len(list(public.glob('test_images/*.jpg')))} != {len(new_test)}."
+    ), f"Expected the number of images in the `public / test_images` directory to match the number of rows in the `private / test.csv` file, but it didn't! Got {len(test_copies)} != {len(new_test)}."

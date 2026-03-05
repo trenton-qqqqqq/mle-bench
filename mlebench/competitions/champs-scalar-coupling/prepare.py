@@ -3,9 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -89,13 +87,11 @@ def prepare(raw: Path, public: Path, private: Path):
     assert new_train.shape[1] == 6, f"new_train should have 6 columns, but has {new_train.shape[1]}"
 
     # Copy over molecule structure data individual files
-    for molecule_name in tqdm(
-        new_train["molecule_name"].unique(), desc="Copying molecule structure files"
-    ):
-        src_file = raw / "structures" / f"{molecule_name}.xyz"
-        dst_file = public / "structures" / f"{molecule_name}.xyz"
-        dst_file.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src=src_file, dst=dst_file)
+    structure_copies = [
+        (raw / "structures" / f"{molecule_name}.xyz", public / "structures" / f"{molecule_name}.xyz")
+        for molecule_name in new_train["molecule_name"].unique()
+    ]
+    parallel_copy(structure_copies, desc="Copying molecule structure files")
 
     # Write CSVs
     answers.to_csv(private / "answers.csv", index=False)
@@ -111,6 +107,6 @@ def prepare(raw: Path, public: Path, private: Path):
     scalar_coupling_contributions.to_csv(public / "scalar_coupling_contributions.csv", index=False)
 
     # Checks after writing
-    assert len(list((public / "structures").glob("*.xyz"))) == len(
+    assert len(structure_copies) == len(
         new_train["molecule_name"].unique()
     ), "The number of files in public/structures should match the number of unique molecule names in the train set."

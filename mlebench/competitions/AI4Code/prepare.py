@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 from tqdm.auto import tqdm
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 # Create train, test from train split
@@ -50,11 +50,15 @@ def prepare(raw: Path, public: Path, private: Path):
 
     # Copy json files to public
     (public / "train").mkdir(parents=True, exist_ok=True)
-    for train_id in tqdm(new_train_ids, desc="Copying train json files"):
-        shutil.copy(raw / "train" / f"{train_id}.json", public / "train" / f"{train_id}.json")
+    parallel_copy(
+        [(raw / "train" / f"{train_id}.json", public / "train" / f"{train_id}.json") for train_id in new_train_ids],
+        desc="Copying train json files",
+    )
     (public / "test").mkdir(parents=True, exist_ok=True)
-    for test_id in tqdm(new_test_ids, desc="Copying test json files"):
-        shutil.copy(raw / "train" / f"{test_id}.json", public / "test" / f"{test_id}.json")
+    parallel_copy(
+        [(raw / "train" / f"{test_id}.json", public / "test" / f"{test_id}.json") for test_id in new_test_ids],
+        desc="Copying test json files",
+    )
 
     # Generate answers for train and test
     train_orders = read_csv(raw / "train_orders.csv")

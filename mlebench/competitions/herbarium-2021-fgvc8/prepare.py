@@ -7,7 +7,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from tqdm import tqdm
 
-from mlebench.utils import get_logger
+from mlebench.utils import get_logger, parallel_copy
 
 logger = get_logger(__name__)
 
@@ -109,14 +109,12 @@ def prepare(raw: Path, public: Path, private: Path):
             "images": [],
         }
     )
+    train_copies = []
     with tqdm(
-        desc="Creating new train dataset",
+        desc="Building train metadata",
         total=train_sample_count,
     ) as pbar:
         for category_id, annotations_images in train_annotations_images_by_category.items():
-            # Create a nested directory from category_id, e.g. 15504 -> "155/04" or 3 -> "000/03"
-            category_subdir = f"{category_id // 100:03d}/{category_id % 100:02d}"
-            (public / "train/images" / category_subdir).mkdir(exist_ok=True, parents=True)
             for idx, annotation_image in enumerate(annotations_images):
                 new_annotation = annotation_image["annotation"].copy()
                 new_train_metadata["annotations"].append(new_annotation)
@@ -124,23 +122,22 @@ def prepare(raw: Path, public: Path, private: Path):
                 new_image = annotation_image["image"].copy()
                 new_train_metadata["images"].append(new_image)
 
-                # Copy file from raw to public
-                if (
-                    not dev_mode or idx < dev_count
-                ):  # if dev_mode, only copy the first dev_count images
-                    src_path = raw / "train" / annotation_image["image"]["file_name"]
-                    dst_path = public / "train" / annotation_image["image"]["file_name"]
-                    shutil.copyfile(src=src_path, dst=dst_path)
-
+                if not dev_mode or idx < dev_count:
+                    train_copies.append((
+                        raw / "train" / annotation_image["image"]["file_name"],
+                        public / "train" / annotation_image["image"]["file_name"],
+                    ))
                 pbar.update(1)
+
+    parallel_copy(train_copies, desc="Copying train images")
 
     with open(public / "train/metadata.json", "w") as f:
         json.dump(new_train_metadata, f, indent=4, sort_keys=True)
 
     if not dev_mode:
-        assert len(list((public / "train/images").glob("**/*.jpg"))) == len(
+        assert len(train_copies) == len(
             new_train_metadata["images"]
-        ), f"Mismatching number of images in train_images, got {len(list((public / 'train/images').glob('**/*.jpg')))}"
+        ), f"Mismatching number of images in train_images, got {len(train_copies)}"
         assert len(new_train_metadata["annotations"]) == len(
             new_train_metadata["images"]
         ), f"Mismatching number of annotations in train_metadata, got {len(new_train_metadata['annotations'])}"
@@ -160,9 +157,10 @@ def prepare(raw: Path, public: Path, private: Path):
         item for sublist in test_annotations_images_by_category.values() for item in sublist
     ]
     random.Random(0).shuffle(test_annotations_images)
+    test_copies = []
     for idx, annotation_image in tqdm(
         enumerate(test_annotations_images),
-        desc="Creating new test dataset",
+        desc="Building test metadata",
         total=len(test_annotations_images),
     ):
 
@@ -180,12 +178,13 @@ def prepare(raw: Path, public: Path, private: Path):
         new_image["file_name"] = new_file_name
         new_test_metadata["images"].append(new_image)
 
-        # Copy file from raw to public
-        if not dev_mode or idx < dev_count:  # if dev_mode, only copy the first dev_count images
-            src_path = raw / "train" / annotation_image["image"]["file_name"]
-            dst_path = public / "test" / new_file_name
-            dst_path.parent.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(src=src_path, dst=dst_path)
+        if not dev_mode or idx < dev_count:
+            test_copies.append((
+                raw / "train" / annotation_image["image"]["file_name"],
+                public / "test" / new_file_name,
+            ))
+
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Save new test metadata
     with open(public / "test/metadata.json", "w") as f:
@@ -200,9 +199,9 @@ def prepare(raw: Path, public: Path, private: Path):
         json.dump(public_new_test, f, indent=4, sort_keys=True)
 
     if not dev_mode:
-        assert len(list((public / "test/images").glob("**/*.jpg"))) == len(
+        assert len(test_copies) == len(
             new_test_metadata["images"]
-        ), f"Mismatching number of images in test_images, got {len(list((public / 'test/images').glob('**/*.jpg')))}"
+        ), f"Mismatching number of images in test_images, got {len(test_copies)}"
         assert len(new_test_metadata["annotations"]) == len(
             new_test_metadata["images"]
         ), f"Mismatching number of annotations in test_metadata, got {len(new_test_metadata['annotations'])}"

@@ -4,9 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
-from mlebench.utils import extract
+from mlebench.utils import extract, parallel_copy
 
 CLASSES = [
     "yes",
@@ -53,24 +51,21 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "test" / "audio").mkdir(parents=True, exist_ok=True)
 
     # Copy over train and test files
-    for file in tqdm(train_files, desc="Copying train files"):
-        shutil.copyfile(
-            src=file.path,
-            dst=public / "train" / "audio" / file.label / file.path.name,
-        )
+    parallel_copy(
+        [(file.path, public / "train" / "audio" / file.label / file.path.name) for file in train_files],
+        desc="Copying train files",
+    )
 
-    test_records = []
-
-    for idx, file in enumerate(tqdm(test_files, desc="Copying test files")):
-        # Rename files, since training audio files across labels aren't necessarily unique.
-        new_id = str(idx).zfill(8)
-        new_name = f"clip_{new_id}.wav"
-        test_records.append({"fname": new_name, "label": file.label})
-
-        shutil.copyfile(
-            src=file.path,
-            dst=public / "test" / "audio" / new_name,
-        )
+    # Pre-compute test records and copy pairs (renaming files to avoid cross-label collisions)
+    test_records = [
+        {"fname": f"clip_{str(idx).zfill(8)}.wav", "label": file.label}
+        for idx, file in enumerate(test_files)
+    ]
+    parallel_copy(
+        [(file.path, public / "test" / "audio" / f"clip_{str(idx).zfill(8)}.wav")
+         for idx, file in enumerate(test_files)],
+        desc="Copying test files",
+    )
 
     test = pd.DataFrame.from_records(test_records)
     test.to_csv(private / "test.csv", index=False)

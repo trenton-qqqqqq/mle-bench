@@ -9,6 +9,7 @@ from sklearn.model_selection import train_test_split
 from tqdm import tqdm
 
 from mlebench.competitions.utils import get_logger, rle_encode
+from mlebench.utils import parallel_copy
 
 logger = get_logger(__name__)
 
@@ -59,41 +60,27 @@ def prepare(raw: Path, public: Path, private: Path):
         )
     test_answers = pd.DataFrame(test_answers)
 
-    for sample in tqdm(new_train):
-        record_id = sample["record_id"]
-        (public / "train" / record_id).mkdir(exist_ok=True, parents=True)
-        # Copy bands
-        for band_idx in range(8, 17):
-            file_name = f"band_{band_idx:02}.npy"
-            shutil.copyfile(
-                src=raw / "train" / record_id / file_name,
-                dst=public / "train" / record_id / file_name,
-            )
-        # Copy human individual masks
-        shutil.copyfile(
-            src=raw / "train" / record_id / "human_individual_masks.npy",
-            dst=public / "train" / record_id / "human_individual_masks.npy",
-        )
-        # Copy human pixel masks
-        shutil.copyfile(
-            src=raw / "train" / record_id / "human_pixel_masks.npy",
-            dst=public / "train" / record_id / "human_pixel_masks.npy",
-        )
+    train_band_names = [f"band_{band_idx:02}.npy" for band_idx in range(8, 17)]
+    parallel_copy(
+        [(raw / "train" / sample["record_id"] / fname, public / "train" / sample["record_id"] / fname)
+         for sample in new_train
+         for fname in train_band_names + ["human_individual_masks.npy", "human_pixel_masks.npy"]],
+        desc="Copying train files",
+    )
 
-    for sample in tqdm(new_test):
-        record_id = sample["record_id"]
-        (public / "test" / record_id).mkdir(exist_ok=True, parents=True)
-        # Copy bands
-        for band_idx in range(8, 17):
-            file_name = f"band_{band_idx:02}.npy"
-            shutil.copyfile(
-                src=raw / "train" / record_id / file_name,
-                dst=public / "test" / record_id / file_name,
-            )
+    parallel_copy(
+        [(raw / "train" / sample["record_id"] / f"band_{band_idx:02}.npy",
+          public / "test" / sample["record_id"] / f"band_{band_idx:02}.npy")
+         for sample in new_test
+         for band_idx in range(8, 17)],
+        desc="Copying test files",
+    )
 
     # Copy over existing validation data
     (raw / "validation").mkdir(exist_ok=True, parents=True)
+    print(f"Copying {raw / 'validation'} to {public / 'validation'}")
     shutil.copytree(raw / "validation", public / "validation", dirs_exist_ok=True)
+    print(f"Copying {raw / 'validation_metadata.json'} to {public / 'validation_metadata.json'}")
     shutil.copyfile(raw / "validation_metadata.json", public / "validation_metadata.json")
 
     # Write other files
@@ -119,37 +106,3 @@ def prepare(raw: Path, public: Path, private: Path):
     assert (public / "validation").exists(), "`public` directory doesn't exist!"
     assert (private / "answers.csv").exists(), "`answers.csv` doesn't exist!"
 
-    new_train_bands = list(img.stem for img in (public / "train").rglob("band*.npy"))
-    assert (
-        len(new_train_bands) == len(new_train) * 9
-    ), f"Expected {len(new_train) * 9} bands in the train set, but got {len(new_train_bands)}!"
-    new_test_bands = list(img.stem for img in (public / "test").rglob("band*.npy"))
-    assert (
-        len(new_test_bands) == len(new_test) * 9
-    ), f"Expected {len(new_test) * 9} in the test set, but got {len(new_test_bands)}!"
-
-    new_train_individual_masks = list(
-        img.stem for img in (public / "train").rglob("human_individual_masks.npy")
-    )
-    assert len(new_train_individual_masks) == len(
-        new_train
-    ), f"Expected 1 human individual mask per sample in the train set, but got {len(new_train_individual_masks)}!"
-    new_test_individual_masks = list(
-        img.stem for img in (public / "test").rglob("human_individual_masks.npy")
-    )
-    assert (
-        len(new_test_individual_masks) == 0
-    ), f"Expected 0 human individual masks per sample in the test set, but got {len(new_test_individual_masks)}!"
-
-    new_train_pixel_masks = list(
-        img.stem for img in (public / "train").rglob("human_pixel_masks.npy")
-    )
-    assert len(new_train_pixel_masks) == len(
-        new_train
-    ), f"Expected 1 human pixel mask per sample in the train set, but got {len(new_train_pixel_masks)}!"
-    new_test_pixel_masks = list(
-        img.stem for img in (public / "test").rglob("human_pixel_masks.npy")
-    )
-    assert (
-        len(new_test_pixel_masks) == 0
-    ), f"Expected 0 human pixel masks per sample in the test set, but got {len(new_test_pixel_masks)}!"

@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from mlebench.utils import parallel_copy
+
 
 def prepare(raw: Path, public: Path, private: Path):
     """
@@ -67,19 +69,21 @@ def prepare(raw: Path, public: Path, private: Path):
     ), f"Expected {len(test_ids)} samples in public/randomPredictions.csv, but got {len(random_predictions_df)}"
 
     # Copy over training4 as new test set
+    print(f"Copying {raw / 'training4.tar.gz'} to {public / 'test.tar.gz'}")
     shutil.copyfile(src=raw / "training4.tar.gz", dst=public / "test.tar.gz")
 
-    # Copy over train and validation tars
-    for file in [
-        "training1.tar.gz",
-        "training2.tar.gz",
-        "training3.tar.gz",
-        "validation1.tar.gz",
-        "validation2.tar.gz",
-        "validation3.tar.gz",
-    ]:
-        shutil.copyfile(src=raw / file, dst=public / file)
-
-    # Copy over the rest of the files
-    for file in ["devel01-40.7z", "valid_all_files_combined.7z", "sample_code_mmrgc.zip"]:
-        shutil.copyfile(src=raw / file, dst=public / file)
+    # Copy over train and validation tars, and other files
+    parallel_copy(
+        [(raw / file, public / file) for file in [
+            "training1.tar.gz",
+            "training2.tar.gz",
+            "training3.tar.gz",
+            "validation1.tar.gz",
+            "validation2.tar.gz",
+            "validation3.tar.gz",
+            "devel01-40.7z",
+            "valid_all_files_combined.7z",
+            "sample_code_mmrgc.zip",
+        ]],
+        desc="Copying archive files",
+    )

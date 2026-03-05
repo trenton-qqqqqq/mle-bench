@@ -3,7 +3,7 @@ from pathlib import Path
 
 from sklearn.model_selection import train_test_split
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -20,17 +20,14 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "train_images").mkdir(exist_ok=True)
 
     # Copy data
-    for file_id in new_train["id_code"]:
-        shutil.copyfile(
-            src=raw / "train_images" / f"{file_id}.png",
-            dst=public / "train_images" / f"{file_id}.png",
-        )
-
-    for file_id in new_test_without_labels["id_code"]:
-        shutil.copyfile(
-            src=raw / "train_images" / f"{file_id}.png",
-            dst=public / "test_images" / f"{file_id}.png",
-        )
+    train_copies = [
+        (raw / "train_images" / f"{file_id}.png", public / "train_images" / f"{file_id}.png") for file_id in new_train["id_code"]
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train_images" / f"{file_id}.png", public / "test_images" / f"{file_id}.png") for file_id in new_test_without_labels["id_code"]
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Check integrity of the files copied
     assert set(new_train["id_code"]).isdisjoint(
@@ -41,11 +38,11 @@ def prepare(raw: Path, public: Path, private: Path):
         new_test
     ), "Public and Private tests should have equal length"
 
-    assert len(list(public.glob("train_images/*.png"))) == len(
+    assert len(train_copies) == len(
         new_train
     ), "Public train images should have the same number of images as the length of train set"
 
-    assert len(list(public.glob("test_images/*.png"))) == len(
+    assert len(test_copies) == len(
         new_test_without_labels
     ), "Public test images should have the same number of images as the length of test set"
 

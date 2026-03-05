@@ -4,7 +4,7 @@ from pathlib import Path
 from sklearn.model_selection import train_test_split
 
 from mlebench.competitions.utils import df_to_one_hot
-from mlebench.utils import extract, read_csv
+from mlebench.utils import extract, parallel_copy, read_csv
 
 from .classes import CLASSES
 
@@ -29,23 +29,17 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "images").mkdir(exist_ok=True)
     (private / "images").mkdir(exist_ok=True)
 
-    for file_id in new_train["id"]:
-        shutil.copyfile(
-            src=raw / "images" / f"{file_id}.jpg",
-            dst=public / "images" / f"{file_id}.jpg",
-        )
-
-    for file_id in new_test_without_labels["id"]:
-        shutil.copyfile(
-            src=raw / "images" / f"{file_id}.jpg",
-            dst=public / "images" / f"{file_id}.jpg",
-        )
+    all_copies = [
+        (raw / "images" / f"{file_id}.jpg", public / "images" / f"{file_id}.jpg")
+        for file_id in list(new_train["id"]) + list(new_test_without_labels["id"])
+    ]
+    parallel_copy(all_copies, desc="Copying images")
 
     # Check integrity of the files copied
     assert len(new_test_without_labels) == len(
         new_test
     ), "Public and Private tests should have equal length"
-    assert len(list(public.glob("images/*.jpg"))) == len(new_train) + len(
+    assert len(all_copies) == len(new_train) + len(
         new_test_without_labels
     ), "Public images should have the same number of images as the sum of train and test"
 

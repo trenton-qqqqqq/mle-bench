@@ -3,9 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
-from mlebench.utils import compress, extract, read_csv
+from mlebench.utils import compress, extract, parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -22,22 +20,24 @@ def prepare(raw: Path, public: Path, private: Path):
     cat_ctr = 0
     dog_ctr = 0
     (public / "train").mkdir(exist_ok=True)
-    for img in tqdm(train_images):
+    train_copies = []
+    for img in train_images:
         if "cat" in img.name:
-            shutil.copy(img, public / "train" / f"cat.{cat_ctr}.jpg")
+            train_copies.append((img, public / "train" / f"cat.{cat_ctr}.jpg"))
             cat_ctr += 1
         else:
-            shutil.copy(img, public / "train" / f"dog.{dog_ctr}.jpg")
+            train_copies.append((img, public / "train" / f"dog.{dog_ctr}.jpg"))
             dog_ctr += 1
+    parallel_copy(train_copies, desc="Copying train images")
     assert cat_ctr + dog_ctr == len(
         train_images
     ), f"Expected {len(train_images)} train images but got {cat_ctr + dog_ctr} images."
 
     # Copy over test images. Rename files to 1.jpg, 2.jpg, etc.
     (public / "test").mkdir(exist_ok=True)
-    for i, img in enumerate(tqdm(test_images), start=1):
-        shutil.copy(img, public / "test" / f"{i}.jpg")
-    assert i == len(test_images), f"Expected {len(test_images)} test images but got {i} images."
+    test_copies = [(img, public / "test" / f"{i}.jpg") for i, img in enumerate(test_images, start=1)]
+    parallel_copy(test_copies, desc="Copying test images")
+    assert len(test_copies) == len(test_images), f"Expected {len(test_images)} test images but got {len(test_copies)} images."
 
     # Compress train and test images, then remove the raw images
     compress(public / "train", public / "train.zip", exist_ok=True)

@@ -4,6 +4,8 @@ from pathlib import Path
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
+from mlebench.utils import parallel_copytree
+
 
 def get_date(s: str) -> str:
     """Gets date from string in the format YYYY-MM-DD-X where `X` is an arbitrary string."""
@@ -66,17 +68,14 @@ def prepare(raw: Path, public: Path, private: Path) -> None:
         f"{set(new_train_ids).intersection(new_test_ids)}."
     )
 
-    for new_train_id in new_train_ids:
-        shutil.copytree(
-            src=raw / "train" / new_train_id,
-            dst=public / "train" / new_train_id,
-        )
-
-    for new_test_id in new_test_ids:
-        shutil.copytree(
-            src=raw / "train" / new_test_id,
-            dst=public / "test" / new_test_id,
-        )
+    parallel_copytree(
+        [(raw / "train" / new_train_id, public / "train" / new_train_id) for new_train_id in new_train_ids],
+        desc="Copying train data",
+    )
+    parallel_copytree(
+        [(raw / "train" / new_test_id, public / "test" / new_test_id) for new_test_id in new_test_ids],
+        desc="Copying test data",
+    )
 
     # Construct test set by concatenating all ground truth csvs for the test journeys
     dfs = []
@@ -101,6 +100,7 @@ def prepare(raw: Path, public: Path, private: Path) -> None:
     for fpath in (public / "test").rglob("ground_truth.csv"):
         fpath.unlink()  # don't include ground truth in public test data
 
+    print(f"Copying {raw / 'metadata'} to {public / 'metadata'}")
     shutil.copytree(
         src=raw / "metadata",
         dst=public / "metadata",

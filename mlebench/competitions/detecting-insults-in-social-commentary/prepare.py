@@ -6,7 +6,9 @@ from mlebench.utils import read_csv
 
 def prepare(raw: Path, public: Path, private: Path):
     # the test set labels are provided so we can just copy things without doing the split ourselves
+    print(f"Copying {raw / 'train.csv'} to {public / 'train.csv'}")
     shutil.copy(raw / "train.csv", public / "train.csv")
+    print(f"Copying {raw / 'test_with_solutions.csv'} to {private / 'test.csv'}")
     shutil.copy(raw / "test_with_solutions.csv", private / "test.csv")
 
     # the public test currently online is for the verification stage, which we are ignoring

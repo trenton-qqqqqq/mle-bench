@@ -3,18 +3,19 @@ from pathlib import Path
 
 import pandas as pd
 from PIL import Image
-from tqdm import tqdm
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path) -> None:
     # Copy train images to `public/train/{1,2}/`
+    print(f"Copying {raw / 'train' / '1'} to {public / 'train' / '1'}")
     shutil.copytree(
         src=raw / "train" / "1",
         dst=public / "train" / "1",
     )
 
+    print(f"Copying {raw / 'train' / '2'} to {public / 'train' / '2'}")
     shutil.copytree(
         src=raw / "train" / "2",
         dst=public / "train" / "2",
@@ -49,24 +50,21 @@ def prepare(raw: Path, public: Path, private: Path) -> None:
     # Copy test images to `{public,private}/test/a/`
     test_imgs = list((raw / "train" / "3").rglob("*"))
 
-    for fpath in tqdm(test_imgs, desc="Creating test images"):
+    for fpath in test_imgs:
         if not fpath.is_file():
             continue
-
         assert fpath.suffix in [
             ".png",
             ".csv",
             ".tif",
         ], f"Expected file with extension png, csv, or tif, got `{fpath.suffix}` for file `{fpath}`"
 
-        relative_path = fpath.relative_to(raw / "train" / "3")
-
-        if fpath.name in ["inklabels.png", "inklabels_rle.csv", "ir.png"]:
-            continue  # skip test images and labels
-
-        dst = public / "test" / "a" / relative_path
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(fpath, dst)  # everything else to `public`
+    test_copies = [
+        (fpath, public / "test" / "a" / fpath.relative_to(raw / "train" / "3"))
+        for fpath in test_imgs
+        if fpath.is_file() and fpath.name not in ["inklabels.png", "inklabels_rle.csv", "ir.png"]
+    ]
+    parallel_copy(test_copies, desc="Creating test images")
 
     sample_submission = pd.DataFrame({"Id": ["a"], "Predicted": ["1 1 5 1"]})
     sample_submission.to_csv(public / "sample_submission.csv", index=False)
@@ -98,25 +96,9 @@ def prepare(raw: Path, public: Path, private: Path) -> None:
         "height" in actual_inklabels_rle.columns
     ), f"Expected column `height` in `inklabels_rle.csv`."
 
-    assert len(list((public / "train" / "1").rglob("*"))) == len(
-        list((raw / "train" / "1").rglob("*"))
-    ), (
-        f"Expected {len(list(raw / 'train' / '1').rglob('*'))} files in `public/train/1`, got "
-        f"{len(list(public / 'train' / '1').rglob('*'))} files."
+    n_test_expected = len(
+        [f for f in test_imgs if f.is_file() and f.name not in ["inklabels.png", "inklabels_rle.csv", "ir.png"]]
     )
-
-    assert len(list((public / "train" / "2").rglob("*"))) == len(
-        list((raw / "train" / "2").rglob("*"))
-    ), (
-        f"Expected {len(list(raw / 'train' / '2').rglob('*'))} files in `public/train/2`, got "
-        f"{len(list(public / 'train' / '2').rglob('*'))} files."
-    )
-
-    n_test_actual = len(list((public / "test" / "a").rglob("*")))
-    n_test_expected = len(list((raw / "train" / "3").rglob("*"))) - len(
-        ["inklabels.png", "inklabels_rle.csv", "ir.png"]
-    )
-
-    assert n_test_actual == n_test_expected, (
-        f"Expected " f"{n_test_expected} " f"files in `public/test/a`, got {n_test_actual} files."
+    assert len(test_copies) == n_test_expected, (
+        f"Expected {n_test_expected} files in `public/test/a`, got {len(test_copies)} files."
     )

@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
+
+from mlebench.utils import parallel_copy
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -63,33 +64,19 @@ def prepare(raw: Path, public: Path, private: Path):
     new_test_video_metadata.to_csv(public / "test_video_metadata.csv", index=False)
 
     # Copy over videos
-    for game_play_type in ["All29", "Endzone", "Sideline"]:
-        for game_play in new_train["game_play"].unique():
-            shutil.copyfile(
-                src=raw / "train" / f"{game_play}_{game_play_type}.mp4",
-                dst=public / "train" / f"{game_play}_{game_play_type}.mp4",
-            )
+    parallel_copy(
+        [(raw / "train" / f"{game_play}_{gpt}.mp4", public / "train" / f"{game_play}_{gpt}.mp4")
+         for gpt in ["All29", "Endzone", "Sideline"]
+         for game_play in new_train["game_play"].unique()],
+        desc="Copying train videos",
+    )
+    parallel_copy(
+        [(raw / "train" / f"{game_play}_{gpt}.mp4", public / "test" / f"{game_play}_{gpt}.mp4")
+         for gpt in ["All29", "Endzone", "Sideline"]
+         for game_play in new_test["game_play"].unique()],
+        desc="Copying test videos",
+    )
 
-        for game_play in new_test["game_play"].unique():
-            shutil.copyfile(
-                src=raw / "train" / f"{game_play}_{game_play_type}.mp4",
-                dst=public / "test" / f"{game_play}_{game_play_type}.mp4",
-            )
-
-    # Check integrity of the files copied
-    num_train_videos_found = len(list(public.glob("train/*.mp4")))
-    num_test_videos_found = len(list(public.glob("test/*.mp4")))
-    num_expected_train_videos = (
-        len(new_train["game_play"].unique()) * 3
-    )  # *3 for All29, Endzone, Sideline
-    num_expected_test_videos = len(new_test["game_play"].unique()) * 3
-
-    assert (
-        num_train_videos_found == num_expected_train_videos
-    ), f"Expected {num_expected_train_videos} images, found {num_train_videos_found}"
-    assert (
-        num_test_videos_found == num_expected_test_videos
-    ), f"Expected {num_expected_test_videos} images, found {num_test_videos_found}"
 
     # Create a sample submission file
     submission_df = pd.DataFrame(

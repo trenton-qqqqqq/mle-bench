@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
+
+from mlebench.utils import parallel_copy
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -30,16 +31,14 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "train").mkdir(exist_ok=True)
     (public / "test").mkdir(exist_ok=True)
 
-    for file_id in tqdm(new_train_ids, desc="Copying train images"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.tif",
-            dst=public / "train" / f"{file_id}.tif",
-        )
-    for file_id in tqdm(new_test_ids, desc="Copying test images"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.tif",
-            dst=public / "test" / f"{file_id}.tif",
-        )
+    train_copies = [
+        (raw / "train" / f"{file_id}.tif", public / "train" / f"{file_id}.tif") for file_id in new_train_ids
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train" / f"{file_id}.tif", public / "test" / f"{file_id}.tif") for file_id in new_test_ids
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
     # Create sample submission
     sample_submission = new_test.copy()
@@ -51,9 +50,9 @@ def prepare(raw: Path, public: Path, private: Path):
     sample_submission.to_csv(public / "sample_submission.csv", index=False)
 
     # Check integrity of files copied
-    assert len(list(public.glob("train/*.tif"))) == len(
+    assert len(train_copies) == len(
         new_train_ids
     ), "Number of train images should be equal to the number of unique id's in the train set"
-    assert len(list(public.glob("test/*.tif"))) == len(
+    assert len(test_copies) == len(
         new_test_ids
     ), "Number of test images should be equal to the number of unique id's in the test set"

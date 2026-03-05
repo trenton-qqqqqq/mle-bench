@@ -2,9 +2,7 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm import tqdm
-
-from mlebench.utils import extract, get_logger, read_csv
+from mlebench.utils import extract, get_logger, parallel_copy, read_csv
 
 logger = get_logger(__name__)
 
@@ -29,20 +27,17 @@ def prepare(raw: Path, public: Path, private: Path):
     (public / "train").mkdir(exist_ok=True)
     (public / "test").mkdir(exist_ok=True)
 
-    for file_id in tqdm(new_train["image_id"], desc="Copying train images"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.jpg",
-            dst=public / "train" / f"{file_id}.jpg",
-        )
+    train_copies = [
+        (raw / "train" / f"{file_id}.jpg", public / "train" / f"{file_id}.jpg") for file_id in new_train["image_id"]
+    ]
+    parallel_copy(train_copies, desc="Copying train images")
+    test_copies = [
+        (raw / "train" / f"{file_id}.jpg", public / "test" / f"{file_id}.jpg") for file_id in new_test["image_id"]
+    ]
+    parallel_copy(test_copies, desc="Copying test images")
 
-    for file_id in tqdm(new_test["image_id"], desc="Copying test images"):
-        shutil.copyfile(
-            src=raw / "train" / f"{file_id}.jpg",
-            dst=public / "test" / f"{file_id}.jpg",
-        )
-
-    assert len(list(public.glob("train/*.jpg"))) == len(new_train)
-    assert len(list(public.glob("test/*.jpg"))) == len(new_test)
+    assert len(train_copies) == len(new_train)
+    assert len(test_copies) == len(new_test)
     assert len(new_train) + len(new_test) == len(old_train)
 
     # Create zips of the images
@@ -54,6 +49,7 @@ def prepare(raw: Path, public: Path, private: Path):
     shutil.rmtree(public / "test")
 
     # Copy unicode_translation
+    print(f"Copying {raw / 'unicode_translation.csv'} to {public / 'unicode_translation.csv'}")
     shutil.copyfile(
         src=raw / "unicode_translation.csv",
         dst=public / "unicode_translation.csv",

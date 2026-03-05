@@ -2,10 +2,8 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
-
 from mlebench.competitions.utils import get_ids_from_tf_records
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -44,33 +42,32 @@ def prepare(raw: Path, public: Path, private: Path):
     sample_submission.to_csv(public / "sample_submission.csv", index=False)
 
     (public / "train_tfrecords").mkdir(parents=True, exist_ok=True)
-    for i, path in tqdm(
-        enumerate(new_train_tfrecords),
+    parallel_copy(
+        [(path, public / "train_tfrecords" / f"ld_train{i:02d}-{path.stem.split('-')[1]}.tfrec")
+         for i, path in enumerate(new_train_tfrecords)],
         desc="Copying Train TFRecords",
-        total=len(new_train_tfrecords),
-    ):
-        length = path.stem.split("-")[1]
-        new_name = f"ld_train{i:02d}-{length}.tfrec"
-
-        shutil.copy(path, public / "train_tfrecords" / new_name)
+    )
 
     (public / "test_tfrecords").mkdir(parents=True, exist_ok=True)
-    for i, path in tqdm(
-        enumerate(new_test_tfrecords), desc="Copying Test TFRecords", total=len(new_test_tfrecords)
-    ):
-        length = path.stem.split("-")[1]
-        new_name = f"ld_test{i:02d}-{length}.tfrec"
-
-        shutil.copy(path, public / "test_tfrecords" / new_name)
+    parallel_copy(
+        [(path, public / "test_tfrecords" / f"ld_test{i:02d}-{path.stem.split('-')[1]}.tfrec")
+         for i, path in enumerate(new_test_tfrecords)],
+        desc="Copying Test TFRecords",
+    )
 
     (public / "train_images").mkdir(parents=True, exist_ok=True)
-    for image_id in tqdm(new_train["image_id"], desc="Copying Train Images", total=len(new_train)):
-        shutil.copy(raw / "train_images" / image_id, public / "train_images")
+    parallel_copy(
+        [(raw / "train_images" / image_id, public / "train_images" / image_id) for image_id in new_train["image_id"]],
+        desc="Copying Train Images",
+    )
 
     (public / "test_images").mkdir(parents=True, exist_ok=True)
-    for image_id in tqdm(new_test["image_id"], desc="Copying Test Images", total=len(new_test)):
-        shutil.copy(raw / "train_images" / image_id, public / "test_images")
+    parallel_copy(
+        [(raw / "train_images" / image_id, public / "test_images" / image_id) for image_id in new_test["image_id"]],
+        desc="Copying Test Images",
+    )
 
+    print(f"Copying {raw / 'label_num_to_disease_map.json'} to {public / 'label_num_to_disease_map.json'}")
     shutil.copy(raw / "label_num_to_disease_map.json", public / "label_num_to_disease_map.json")
 
     # checks

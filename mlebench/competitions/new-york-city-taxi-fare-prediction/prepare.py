@@ -25,6 +25,7 @@ def prepare(raw: Path, public: Path, private: Path):
     new_test.to_csv(private / "test.csv", index=False)
 
     # Copy over other files
+    print(f"Copying {raw / 'GCP-Coupons-Instructions.rtf'} to {public / 'GCP-Coupons-Instructions.rtf'}")
     shutil.copy(raw / "GCP-Coupons-Instructions.rtf", public / "GCP-Coupons-Instructions.rtf")
 
     # Checks

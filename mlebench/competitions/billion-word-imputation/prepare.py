@@ -76,6 +76,7 @@ def prepare(raw: Path, public: Path, private: Path):
 
     # we will be compressing the public files (to match what's on kaggle.com)
     # so copy our sample submission to private so we have access to it
+    print(f"Copying {public / 'test_v2.txt'} to {private / 'sample_submission.csv'}")
     shutil.copy(public / "test_v2.txt", private / "sample_submission.csv")
 
     # compress the public files

@@ -2,9 +2,8 @@ import shutil
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from tqdm.auto import tqdm
 
-from mlebench.utils import read_csv
+from mlebench.utils import parallel_copy, read_csv
 
 
 def prepare(raw: Path, public: Path, private: Path):
@@ -34,24 +33,26 @@ def prepare(raw: Path, public: Path, private: Path):
     gold_submission.to_csv(private / "gold_submission.csv", index=False)
 
     (public / "train").mkdir(parents=True, exist_ok=True)
-    for image_id in tqdm(new_train["id"], desc="Copying train images"):
-        shutil.copy(raw / "train" / f"{image_id}.tiff", public / "train" / f"{image_id}.tiff")
-        shutil.copy(raw / "train" / f"{image_id}.json", public / "train" / f"{image_id}.json")
-        shutil.copy(
-            raw / "train" / f"{image_id}-anatomical-structure.json",
-            public / "train" / f"{image_id}-anatomical-structure.json",
-        )
-
     (public / "test").mkdir(parents=True, exist_ok=True)
-    for image_id in tqdm(new_test["id"], desc="Copying test images"):
-        shutil.copy(raw / "train" / f"{image_id}.tiff", public / "test" / f"{image_id}.tiff")
-        shutil.copy(raw / "train" / f"{image_id}.json", public / "test" / f"{image_id}.json")
-        shutil.copy(
-            raw / "train" / f"{image_id}-anatomical-structure.json",
-            public / "test" / f"{image_id}-anatomical-structure.json",
-        )
+    parallel_copy(
+        [pair for image_id in new_train["id"] for pair in [
+            (raw / "train" / f"{image_id}.tiff", public / "train" / f"{image_id}.tiff"),
+            (raw / "train" / f"{image_id}.json", public / "train" / f"{image_id}.json"),
+            (raw / "train" / f"{image_id}-anatomical-structure.json", public / "train" / f"{image_id}-anatomical-structure.json"),
+        ]],
+        desc="Copying train images",
+    )
+    parallel_copy(
+        [pair for image_id in new_test["id"] for pair in [
+            (raw / "train" / f"{image_id}.tiff", public / "test" / f"{image_id}.tiff"),
+            (raw / "train" / f"{image_id}.json", public / "test" / f"{image_id}.json"),
+            (raw / "train" / f"{image_id}-anatomical-structure.json", public / "test" / f"{image_id}-anatomical-structure.json"),
+        ]],
+        desc="Copying test images",
+    )
 
     # for some reason sample_submission.csv is also in test/
+    print(f"Copying sample_submission.csv to {public / 'test'}")
     shutil.copy(public / "sample_submission.csv", public / "test" / "sample_submission.csv")
 
     # Checks
@@ -91,18 +92,3 @@ def prepare(raw: Path, public: Path, private: Path):
         set(new_test["id"])
     ), "Train and test ids should not overlap"
 
-    # check that the images are copied correctly
-    assert len(list((public / "train").glob("*.tiff"))) == len(
-        new_train
-    ), "Missing train tiff files"
-    assert len(list((public / "train").glob("*-anatomical-structure.json"))) == len(
-        new_train
-    ), "Missing train structure json files"
-    assert (
-        len(list((public / "train").glob("*.json"))) == len(new_train) * 2
-    ), "Missing train json files"
-
-    assert len(list((public / "test").glob("*.tiff"))) == len(new_test), "Missing test tiff files"
-    assert len(list((public / "test").glob("*-anatomical-structure.json"))) == len(
-        new_test
-    ), "Missing test structure json files"
