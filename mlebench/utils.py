@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import sys
 import time
 import uuid
@@ -187,6 +188,35 @@ def compress(src: Path, compressed: Path, exist_ok: bool = False) -> None:
         raise NotImplementedError(f"Unsupported compression format: `{compressed.suffix}`.")
 
 
+def _extract_zip_cli(compressed: Path, dst: Path) -> None:
+    """Extract a .zip file using the system ``unzip`` command.
+
+    Falls back to Python's ``zipfile`` if ``unzip`` is not available.
+    Using the CLI is dramatically faster for archives with many members
+    because it avoids per-file Python/ZipFile overhead.
+    """
+    if shutil.which("unzip") is None:
+        logger.info("unzip CLI not found, falling back to Python zipfile for %s", compressed.name)
+        with zipfile.ZipFile(compressed, "r") as zf:
+            zf.extractall(dst)
+        return
+
+    logger.info("Extracting %s to %s using unzip CLI...", compressed.name, dst)
+    result = subprocess.run(
+        ["unzip", "-o", "-q", str(compressed), "-d", str(dst)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode not in (0, 1):
+        # unzip returns 1 for warnings (e.g. extra bytes), only >1 is fatal
+        raise RuntimeError(
+            f"unzip failed (exit {result.returncode}) for {compressed}:\n{result.stderr}"
+        )
+    if result.returncode == 1:
+        logger.warning("unzip reported warnings for %s: %s", compressed.name, result.stderr.strip())
+    logger.info("Finished extracting %s", compressed.name)
+
+
 def extract(
     compressed: Path, dst: Path, recursive: bool = False, already_extracted: set = set()
 ) -> None:
@@ -201,16 +231,7 @@ def extract(
         with py7zr.SevenZipFile(compressed, mode="r") as ref:
             ref.extractall(dst)
     elif compressed.suffix == ".zip":
-        with zipfile.ZipFile(compressed, "r") as ref:
-            members = ref.namelist()
-
-        def _extract_member(member: str) -> None:
-            with zipfile.ZipFile(compressed, "r") as zf:
-                zf.extract(member, dst)
-
-        max_workers = min(8, len(members))
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            list(executor.map(_extract_member, members))
+        _extract_zip_cli(compressed, dst)
     else:
         raise NotImplementedError(f"Unsupported compression format: `{compressed.suffix}`.")
 
