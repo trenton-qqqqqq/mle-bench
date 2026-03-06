@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 import zipfile
@@ -188,12 +189,51 @@ def compress(src: Path, compressed: Path, exist_ok: bool = False) -> None:
         raise NotImplementedError(f"Unsupported compression format: `{compressed.suffix}`.")
 
 
+_PROGRESS_POLL_INTERVAL_SECONDS = 60
+
+
+def _monitor_extraction_progress(
+    dst: Path,
+    compressed_size: int,
+    stop_event: threading.Event,
+) -> None:
+    """Poll extraction destination and log progress until *stop_event* is set."""
+    while not stop_event.wait(_PROGRESS_POLL_INTERVAL_SECONDS):
+        try:
+            result = subprocess.run(
+                ["du", "-sb", str(dst)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if result.returncode == 0:
+                extracted_bytes = int(result.stdout.split()[0])
+                pct = (
+                    min(extracted_bytes / compressed_size, 1.0) * 100
+                    if compressed_size
+                    else 0
+                )
+                extracted_gb = extracted_bytes / (1024**3)
+                compressed_gb = compressed_size / (1024**3)
+                logger.info(
+                    "Extraction progress for %s: %.1f GB / %.1f GB (%.0f%%)",
+                    dst.name,
+                    extracted_gb,
+                    compressed_gb,
+                    pct,
+                )
+        except Exception:
+            pass
+
+
 def _extract_zip_cli(compressed: Path, dst: Path) -> None:
     """Extract a .zip file using the system ``unzip`` command.
 
     Falls back to Python's ``zipfile`` if ``unzip`` is not available.
     Using the CLI is dramatically faster for archives with many members
     because it avoids per-file Python/ZipFile overhead.
+
+    Logs extraction progress every 60 seconds for large archives.
     """
     if shutil.which("unzip") is None:
         logger.info("unzip CLI not found, falling back to Python zipfile for %s", compressed.name)
@@ -201,12 +241,32 @@ def _extract_zip_cli(compressed: Path, dst: Path) -> None:
             zf.extractall(dst)
         return
 
-    logger.info("Extracting %s to %s using unzip CLI...", compressed.name, dst)
-    result = subprocess.run(
-        ["unzip", "-o", "-q", str(compressed), "-d", str(dst)],
-        capture_output=True,
-        text=True,
+    compressed_size = compressed.stat().st_size
+    logger.info(
+        "Extracting %s (%.1f GB) to %s using unzip CLI...",
+        compressed.name,
+        compressed_size / (1024**3),
+        dst,
     )
+
+    stop_event = threading.Event()
+    monitor = threading.Thread(
+        target=_monitor_extraction_progress,
+        args=(dst, compressed_size, stop_event),
+        daemon=True,
+    )
+    monitor.start()
+
+    try:
+        result = subprocess.run(
+            ["unzip", "-o", "-q", str(compressed), "-d", str(dst)],
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        stop_event.set()
+        monitor.join(timeout=5)
+
     if result.returncode not in (0, 1):
         # unzip returns 1 for warnings (e.g. extra bytes), only >1 is fatal
         raise RuntimeError(
