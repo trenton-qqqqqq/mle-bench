@@ -190,6 +190,7 @@ def compress(src: Path, compressed: Path, exist_ok: bool = False) -> None:
 
 
 _PROGRESS_POLL_INTERVAL_SECONDS = 60
+_LOCAL_SSD_PATH = Path("/mnt/localssd")
 
 
 def _monitor_extraction_progress(
@@ -226,29 +227,24 @@ def _monitor_extraction_progress(
             pass
 
 
-def _extract_zip_cli(compressed: Path, dst: Path) -> None:
-    """Extract a .zip file using the system ``unzip`` command.
+def _find_local_staging_dir(needed_bytes: int) -> Path | None:
+    """Return a local SSD staging directory if available and large enough."""
+    if not _LOCAL_SSD_PATH.is_dir():
+        return None
+    try:
+        stat = os.statvfs(_LOCAL_SSD_PATH)
+        available = stat.f_bavail * stat.f_frsize
+        # Require 2x the compressed size as headroom for decompression
+        if available > needed_bytes * 2:
+            return _LOCAL_SSD_PATH
+    except OSError:
+        pass
+    return None
 
-    Falls back to Python's ``zipfile`` if ``unzip`` is not available.
-    Using the CLI is dramatically faster for archives with many members
-    because it avoids per-file Python/ZipFile overhead.
 
-    Logs extraction progress every 60 seconds for large archives.
-    """
-    if shutil.which("unzip") is None:
-        logger.info("unzip CLI not found, falling back to Python zipfile for %s", compressed.name)
-        with zipfile.ZipFile(compressed, "r") as zf:
-            zf.extractall(dst)
-        return
-
+def _run_unzip(compressed: Path, dst: Path) -> subprocess.CompletedProcess[str]:
+    """Run unzip with progress monitoring."""
     compressed_size = compressed.stat().st_size
-    logger.info(
-        "Extracting %s (%.1f GB) to %s using unzip CLI...",
-        compressed.name,
-        compressed_size / (1024**3),
-        dst,
-    )
-
     stop_event = threading.Event()
     monitor = threading.Thread(
         target=_monitor_extraction_progress,
@@ -267,13 +263,104 @@ def _extract_zip_cli(compressed: Path, dst: Path) -> None:
         stop_event.set()
         monitor.join(timeout=5)
 
-    if result.returncode not in (0, 1):
-        # unzip returns 1 for warnings (e.g. extra bytes), only >1 is fatal
-        raise RuntimeError(
-            f"unzip failed (exit {result.returncode}) for {compressed}:\n{result.stderr}"
+    return result
+
+
+def _copy_tree_to_nfs(src: Path, dst: Path, compressed_size: int) -> None:
+    """Copy an extracted tree from local SSD to NFS using tar pipe.
+
+    ``tar c | tar x`` streams data sequentially which performs much better
+    on NFS than millions of individual file creates from ``cp -a``.
+    """
+    dst.mkdir(parents=True, exist_ok=True)
+    logger.info("Copying extracted files from %s to %s via tar pipe...", src, dst)
+
+    stop_event = threading.Event()
+    monitor = threading.Thread(
+        target=_monitor_extraction_progress,
+        args=(dst, compressed_size, stop_event),
+        daemon=True,
+    )
+    monitor.start()
+
+    try:
+        result = subprocess.run(
+            f"tar cf - -C {src} . | tar xf - -C {dst}",
+            shell=True,
+            capture_output=True,
+            text=True,
         )
-    if result.returncode == 1:
-        logger.warning("unzip reported warnings for %s: %s", compressed.name, result.stderr.strip())
+    finally:
+        stop_event.set()
+        monitor.join(timeout=5)
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"tar pipe copy failed (exit {result.returncode}):\n{result.stderr}"
+        )
+    logger.info("Finished copying to %s", dst)
+
+
+def _extract_zip_cli(compressed: Path, dst: Path) -> None:
+    """Extract a .zip file using the system ``unzip`` command.
+
+    Falls back to Python's ``zipfile`` if ``unzip`` is not available.
+    Using the CLI is dramatically faster for archives with many members
+    because it avoids per-file Python/ZipFile overhead.
+
+    When a local SSD is available (``/mnt/localssd``), extraction is staged
+    there first and then streamed to the NFS destination via ``tar c | tar x``
+    to avoid the per-file NFS overhead that makes direct unzip unbearably slow.
+
+    Logs extraction progress every 60 seconds for large archives.
+    """
+    if shutil.which("unzip") is None:
+        logger.info("unzip CLI not found, falling back to Python zipfile for %s", compressed.name)
+        with zipfile.ZipFile(compressed, "r") as zf:
+            zf.extractall(dst)
+        return
+
+    compressed_size = compressed.stat().st_size
+    staging_base = _find_local_staging_dir(compressed_size)
+
+    if staging_base is not None:
+        staging_dir = staging_base / f"mlebench_extract_{compressed.stem}"
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        logger.info(
+            "Extracting %s (%.1f GB) to local SSD staging %s...",
+            compressed.name,
+            compressed_size / (1024**3),
+            staging_dir,
+        )
+        try:
+            result = _run_unzip(compressed, staging_dir)
+
+            if result.returncode not in (0, 1):
+                raise RuntimeError(
+                    f"unzip failed (exit {result.returncode}) for {compressed}:\n{result.stderr}"
+                )
+            if result.returncode == 1:
+                logger.warning("unzip reported warnings for %s: %s", compressed.name, result.stderr.strip())
+
+            _copy_tree_to_nfs(staging_dir, dst, compressed_size)
+        finally:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+    else:
+        logger.info(
+            "Extracting %s (%.1f GB) directly to %s (no local SSD available)...",
+            compressed.name,
+            compressed_size / (1024**3),
+            dst,
+        )
+        result = _run_unzip(compressed, dst)
+
+        if result.returncode not in (0, 1):
+            raise RuntimeError(
+                f"unzip failed (exit {result.returncode}) for {compressed}:\n{result.stderr}"
+            )
+        if result.returncode == 1:
+            logger.warning("unzip reported warnings for %s: %s", compressed.name, result.stderr.strip())
+
     logger.info("Finished extracting %s", compressed.name)
 
 
